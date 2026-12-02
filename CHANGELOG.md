@@ -5,6 +5,25 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
+## [v1.0.1](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1) — Full-Bleed Responsive Kiosk Display
+**GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1  
+**Tag:** `v1.0.1`
+
+### Overview
+Patch release upgrading Classroom Door Kiosk Mode (`?kiosk=1`) to an edge-to-edge, hardware-agnostic full-bleed layout with fluid typography that adapts automatically to any tablet or wall display.
+
+### Highlights
+- **Edge-to-Edge Full-Bleed Kiosk Layout:** When `?kiosk=1` (or the simulator's **iPad Kiosk Mode**) is active, the door sign fills 100% of the display (`100dvh` × `100%` width) with no outer frame, border, or dead margins.
+- **Hardware-Agnostic Fluid Scaling:** Uses `clamp(..., vmin, ...)` typography, flexible vertical distribution, compact-height (`<= 620px`) rules, and portrait-orientation layout tuning so displays scale proportionally across 8" tablets, **iPad (9th Gen) 1080×810**, iPad Pro, Android tablets, and 1080p/4K screens.
+- **Safe-Area & Status Bar Blending:** Adds `viewport-fit=cover`, `env(safe-area-inset-*)` padding, and dynamic `<meta name="theme-color">` matching the active Age Group banner color in kiosk mode.
+- **Clean Wall Signage:** Automatically hides the floating **Exit Kiosk** button when opened via `?kiosk=1` (preventing visual clutter or overlap on wall-mounted iPads; `Esc` still exits on desktop browsers, and the simulator's **iPad Kiosk Mode** button keeps a centered **Exit Kiosk** control).
+- **Zero-Flicker Startup:** Applies kiosk layout immediately on initial load before state hydration so wall iPads never flash the admin navigation bar.
+
+### Upgrade Notes
+- No database or `.env` changes required. Rebuild and restart the container; wall iPads will automatically reload on their next 15-second poll when `buildId` transitions to `v1.0.1`.
+
+---
+
 ## [v1.0.0](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.0) — Production Release
 **GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.0  
 **Tag:** `v1.0.0`
