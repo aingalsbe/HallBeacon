@@ -1,6 +1,6 @@
 # LBC Classroom Signs — Project Plan & Feature Roadmap
 
-- **Current Production Release:** [`v1.0.0`](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.0) (live at `https://lbcsigns.hipfog.com`)
+- **Current Production Release:** [`v1.0.1`](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1) (live at `https://lbcsigns.hipfog.com`)
 - **Release History:** See [CHANGELOG.md](../CHANGELOG.md)
 - **Archived `v1.0` Plan:** See [docs/archive/v1.0-production-readiness-plan.md](archive/v1.0-production-readiness-plan.md)
 - **Deployment Checklist:** See [docs/release-runbook.md](release-runbook.md)

@@ -5,13 +5,14 @@ A production-ready, Dockerized digital signage web app for **Lenexa Baptist Chur
 - **Live URL:** `https://lbcsigns.hipfog.com`
 - **iPad Kiosk URL Pattern:** `https://lbcsigns.hipfog.com/?room=<ROOM_ID>&kiosk=1` (e.g. `/?room=WC%20101&kiosk=1`)
 - **Project Documentation:**
+  - [Changelog](CHANGELOG.md)
   - [Requirements](docs/requirements.md)
   - [Project Plan & Rollout Checklist](docs/project-plan.md)
   - [Setup & Deployment Guide (WSL, GitHub, DigitalOcean, Nginx, Backups)](docs/setup-and-deployment.md)
 
-## Key Capabilities (v1.0)
-- **Resilient iPad Door Display (`/`):**
-  - Public read-only view supporting **Dark (default)** and **Light (`#FAF8F4` warm off-white)** themes toggleable in Admin; the **LBC Church Logo** appears in the main app header across all pages (and stays hidden on wall-mounted door kiosks).
+## Key Capabilities (v1.0.1)
+- **Resilient Full-Bleed iPad Door Display (`/`):**
+  - Public read-only view supporting **Dark (default)** and **Light (`#FAF8F4` warm off-white)** themes toggleable in Admin; `?kiosk=1` renders an edge-to-edge full-bleed responsive layout (`100dvh` × `100%` width with fluid `vmin` scaling and `viewport-fit=cover` safe areas) with no Exit Kiosk overlay, while the **LBC Church Logo** appears in the main app header across non-kiosk pages.
   - Per-class age-group color resolution (multi-age rooms like `WC 101`, `224`, `230`, `232-234` automatically switch banner colors throughout Sunday morning) with optional manual room overrides.
   - Live progress bar (`"XX min left"` / `"Ending soon"`), 30-minute `"Up Next · Starts in X min"` countdown, server-synced `America/Chicago` clock, `ETag` (`304 Not Modified`) polling every 15s, **`localStorage` offline fallback** during Wi-Fi drops, and 100% self-hosted CSS/JS assets (zero external runtime CDNs).
 - **Hardened Server-Side `.xlsx` & `.csv` Uploader (`🔒 Admin`):**
