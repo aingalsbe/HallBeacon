@@ -7,3 +7,220 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
 }
+
+/* ==========================================================================
+   Full-Bleed Responsive Kiosk Mode (?kiosk=1 & iPad Kiosk Mode preview)
+   Adapts fluidly across any screen size, orientation, or aspect ratio
+   (8" tablets, iPad Gen 9 1080x810, iPad Pro, Android tablets, 1080p/4K TVs).
+   ========================================================================== */
+
+body.kiosk-mode {
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+body.kiosk-mode #viewDisplay {
+  padding: 0;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+body.kiosk-mode #unknownRoomCard {
+  margin: auto;
+  max-width: min(44rem, 90vw);
+  padding: clamp(2rem, 5vmin, 4rem);
+}
+
+body.kiosk-mode #ipadFrame:not(.hidden) {
+  max-width: none;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+body.kiosk-mode #ageBanner {
+  flex-shrink: 0;
+  padding-top: max(clamp(1.25rem, 3.6vmin, 3rem), calc(env(safe-area-inset-top, 0px) + clamp(0.75rem, 2vmin, 1.5rem)));
+  padding-bottom: clamp(1.25rem, 3.6vmin, 3rem);
+  padding-left: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-left, 0px));
+  padding-right: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-right, 0px));
+  gap: clamp(0.75rem, 2.2vmin, 2rem);
+}
+
+body.kiosk-mode #ageBadge {
+  font-size: clamp(0.8rem, 2.1vmin, 1.5rem);
+  padding: clamp(0.25rem, 0.7vmin, 0.55rem) clamp(0.75rem, 1.8vmin, 1.35rem);
+}
+
+body.kiosk-mode #statusDot {
+  font-size: clamp(0.85rem, 2.1vmin, 1.5rem);
+  gap: clamp(0.4rem, 1vmin, 0.75rem);
+}
+
+body.kiosk-mode #statusIndicator {
+  width: clamp(0.6rem, 1.4vmin, 1.1rem);
+  height: clamp(0.6rem, 1.4vmin, 1.1rem);
+}
+
+body.kiosk-mode #roomTitle {
+  font-size: clamp(2rem, 7.2vmin, 6rem);
+  line-height: 1.06;
+  margin-top: clamp(0.25rem, 0.8vmin, 0.65rem);
+}
+
+body.kiosk-mode #displayTime {
+  font-size: clamp(1.75rem, 6.2vmin, 5rem);
+  line-height: 1.05;
+}
+
+body.kiosk-mode #displayDay {
+  font-size: clamp(1rem, 2.4vmin, 2rem);
+  margin-top: clamp(0.15rem, 0.5vmin, 0.4rem);
+}
+
+body.kiosk-mode #roomNoteBanner {
+  flex-shrink: 0;
+  padding-top: clamp(0.75rem, 1.8vmin, 1.4rem);
+  padding-bottom: clamp(0.75rem, 1.8vmin, 1.4rem);
+  padding-left: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-left, 0px));
+  padding-right: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-right, 0px));
+  font-size: clamp(1rem, 2.5vmin, 2rem);
+  gap: clamp(0.5rem, 1.3vmin, 1rem);
+}
+
+body.kiosk-mode #displayBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(1rem, 2.6vmin, 2.25rem);
+  padding-top: clamp(1.25rem, 3.2vmin, 3rem);
+  padding-bottom: max(clamp(0.9rem, 2.2vmin, 1.75rem), calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
+  padding-left: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-left, 0px));
+  padding-right: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-right, 0px));
+}
+
+body.kiosk-mode #displayBody > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+body.kiosk-mode #currentClassCard {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(1.5rem, 4.2vmin, 4rem) clamp(1.5rem, 4.5vmin, 4.25rem);
+  border-radius: clamp(1rem, 2.2vmin, 1.75rem);
+}
+
+body.kiosk-mode #currentClassHeading {
+  font-size: clamp(0.8rem, 1.8vmin, 1.35rem);
+}
+
+body.kiosk-mode #upNextCountdown,
+body.kiosk-mode #cancelledPill {
+  font-size: clamp(0.75rem, 1.8vmin, 1.35rem);
+  padding: clamp(0.2rem, 0.55vmin, 0.45rem) clamp(0.65rem, 1.5vmin, 1.15rem);
+}
+
+body.kiosk-mode #currentClass {
+  font-size: clamp(1.85rem, 6.8vmin, 5.75rem);
+  line-height: 1.12;
+  margin-top: clamp(0.35rem, 1vmin, 0.85rem);
+  margin-bottom: clamp(0.75rem, 2.2vmin, 1.75rem);
+  text-wrap: balance;
+}
+
+body.kiosk-mode #currentMetaRow {
+  font-size: clamp(1.05rem, 3vmin, 2.4rem);
+  column-gap: clamp(1.5rem, 4.5vmin, 4rem);
+  row-gap: clamp(0.45rem, 1.2vmin, 1rem);
+}
+
+body.kiosk-mode #classProgressWrap {
+  margin-top: clamp(1.25rem, 3.2vmin, 2.75rem);
+}
+
+body.kiosk-mode #classProgressTrack {
+  height: clamp(0.75rem, 1.8vmin, 1.5rem);
+}
+
+body.kiosk-mode #classProgressText {
+  font-size: clamp(0.85rem, 2.1vmin, 1.55rem);
+}
+
+body.kiosk-mode #upNextCard {
+  flex-shrink: 0;
+  padding: clamp(0.9rem, 2.2vmin, 1.85rem) clamp(1.25rem, 3.2vmin, 2.75rem);
+  border-radius: clamp(0.9rem, 1.8vmin, 1.5rem);
+  gap: clamp(0.5rem, 1.5vmin, 1.25rem);
+}
+
+body.kiosk-mode #upNextLabel {
+  font-size: clamp(0.75rem, 1.7vmin, 1.25rem);
+}
+
+body.kiosk-mode #nextClass {
+  font-size: clamp(1.1rem, 2.9vmin, 2.25rem);
+}
+
+body.kiosk-mode #nextWindow {
+  font-size: clamp(0.95rem, 2.4vmin, 1.85rem);
+}
+
+body.kiosk-mode #displayFooter {
+  flex-shrink: 0;
+  font-size: clamp(0.75rem, 1.6vmin, 1.15rem);
+  padding-top: 0;
+}
+
+/* Compact landscape screens (e.g. 8" tablets, 720p displays) */
+@media (max-height: 620px) {
+  body.kiosk-mode #ageBanner {
+    padding-top: max(clamp(0.85rem, 2.6vmin, 1.5rem), env(safe-area-inset-top, 0px));
+    padding-bottom: clamp(0.85rem, 2.6vmin, 1.5rem);
+  }
+
+  body.kiosk-mode #displayBody {
+    padding-top: clamp(0.85rem, 2.4vmin, 1.5rem);
+    gap: clamp(0.75rem, 2vmin, 1.25rem);
+  }
+
+  body.kiosk-mode #currentClassCard {
+    padding: clamp(1rem, 3vmin, 1.75rem) clamp(1.25rem, 3.5vmin, 2.5rem);
+  }
+
+  body.kiosk-mode #classProgressWrap {
+    margin-top: clamp(0.75rem, 2.2vmin, 1.35rem);
+  }
+
+  body.kiosk-mode #upNextCard {
+    padding: clamp(0.7rem, 1.8vmin, 1.15rem) clamp(1.1rem, 2.8vmin, 2rem);
+  }
+}
+
+/* Portrait-mounted displays (vertical tablets / portrait TVs) */
+@media (orientation: portrait) {
+  body.kiosk-mode #displayBody {
+    gap: clamp(1.25rem, 3.2vmin, 2.5rem);
+  }
+
+  body.kiosk-mode #currentMetaRow {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

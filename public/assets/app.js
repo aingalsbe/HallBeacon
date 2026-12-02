@@ -21,6 +21,9 @@ let serverClockOffsetMs = 0;
 let isOffline = false;
 let lastSyncedAt = null;
 let requestedUrlRoom = new URLSearchParams(window.location.search).get('room');
+let isUrlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
+let isKioskMode = false;
+let lastRenderedBannerBg = '#1e293b';
 
 let useLiveClock = false;
 let isAdminUnlocked = false;
@@ -451,6 +454,7 @@ function applyDisplayTheme() {
   const nextCard = document.getElementById('upNextCard');
 
   view.style.backgroundColor = isLight ? '#FAF8F4' : '';
+  document.body.style.backgroundColor = (isLight && isKioskMode) ? '#FAF8F4' : '';
   frame.className = isLight
     ? 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-xl border border-stone-200 transition-colors duration-300 bg-white'
     : 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border border-slate-800 transition-colors duration-300 bg-slate-900';
@@ -545,6 +549,8 @@ function renderDisplay() {
   bannerEl.className = 'px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300';
   bannerEl.style.backgroundColor = theme.bannerBg;
   bannerEl.style.color = theme.bannerText;
+  lastRenderedBannerBg = theme.bannerBg || '#1e293b';
+  updateThemeColorMeta();
 
   document.getElementById('ageBadge').textContent = theme.label;
   document.getElementById('roomTitle').textContent = room.name;
@@ -1263,10 +1269,21 @@ function closePasswordModal() {
   document.getElementById('passwordModal').classList.add('hidden');
 }
 
-function setKioskMode(enabled) {
-  if (enabled) switchTab('display');
-  document.getElementById('topHeader').classList.toggle('hidden', enabled);
-  document.getElementById('exitKioskBtn').classList.toggle('hidden', !enabled);
+function updateThemeColorMeta() {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta) return;
+  meta.setAttribute('content', isKioskMode ? (lastRenderedBannerBg || '#1e293b') : '#1e293b');
+}
+
+function setKioskMode(enabled, opts = {}) {
+  isKioskMode = Boolean(enabled);
+  if (isKioskMode) switchTab('display');
+  document.body.classList.toggle('kiosk-mode', isKioskMode);
+  document.getElementById('topHeader').classList.toggle('hidden', isKioskMode);
+  const hideExit = opts.hideExit !== undefined ? Boolean(opts.hideExit) : isUrlKiosk;
+  document.getElementById('exitKioskBtn').classList.toggle('hidden', !isKioskMode || hideExit);
+  applyDisplayTheme();
+  updateThemeColorMeta();
 }
 
 function setLiveClock(enabled) {
@@ -1707,8 +1724,11 @@ document.getElementById('roomSelect').addEventListener('change', renderDisplay);
 document.getElementById('daySelect').addEventListener('change', renderDisplay);
 document.getElementById('timeSelect').addEventListener('input', renderDisplay);
 document.getElementById('liveClockBtn').addEventListener('click', () => setLiveClock(!useLiveClock));
-document.getElementById('kioskBtn').addEventListener('click', () => setKioskMode(true));
+document.getElementById('kioskBtn').addEventListener('click', () => setKioskMode(true, { hideExit: false }));
 document.getElementById('exitKioskBtn').addEventListener('click', () => setKioskMode(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isKioskMode) setKioskMode(false);
+});
 document.getElementById('downloadSampleBtn').addEventListener('click', downloadSampleExcel);
 document.getElementById('exportExcelBtn').addEventListener('click', exportCurrentExcel);
 document.getElementById('adminSearch').addEventListener('input', renderAdminPanel);
@@ -2239,12 +2259,12 @@ dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-i
 dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('border-indigo-500'); handleSpreadsheetFile(e.dataTransfer.files[0]); });
 
 (async function init() {
-  await Promise.all([checkAuthStatus(), fetchServerState(true)]);
   const params = new URLSearchParams(window.location.search);
   if (params.get('kiosk') === '1') {
     setLiveClock(true);
-    setKioskMode(true);
+    setKioskMode(true, { hideExit: true });
   }
+  await Promise.all([checkAuthStatus(), fetchServerState(true)]);
   // Tick live clock & countdowns every 5 seconds on the iPad without hitting the network
   setInterval(() => {
     if (currentTab === 'display' && useLiveClock) renderDisplay();
