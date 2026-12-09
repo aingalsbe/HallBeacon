@@ -11,12 +11,14 @@ from app.security import (
     get_client_ip,
     record_login_failure,
     rotate_csrf_token,
+    unlock_user_account,
     verify_csrf_token,
 )
 from app.services.audit import log_audit
 from app.services.users import (
     authenticate_user,
     hash_password,
+    lookup_valid_reset_token,
     serialize_user,
     validate_password_strength,
 )
@@ -38,6 +40,12 @@ def load_session_user():
         session.clear()
         g.current_user = None
         return None
+    sess_ver = session.get("session_version")
+    row_ver = row["session_version"] if "session_version" in row.keys() else 1
+    if sess_ver is not None and int(sess_ver) != int(row_ver):
+        session.clear()
+        g.current_user = None
+        return None
     g.current_user = row
     return row
 
@@ -50,6 +58,16 @@ def require_admin(view_fn):
             return jsonify({"error": "Admin login required"}), 401
         if request.method in MUTATING_METHODS and not verify_csrf_token():
             return jsonify({"error": "Invalid or missing CSRF token", "code": "CSRF_ERROR"}), 403
+        if user["must_change_password"] and request.endpoint not in {"auth.change_own_password", "auth.logout"}:
+            return (
+                jsonify(
+                    {
+                        "error": "Password change required before continuing.",
+                        "code": "PASSWORD_CHANGE_REQUIRED",
+                    }
+                ),
+                403,
+            )
         return view_fn(*args, **kwargs)
 
     return wrapped
@@ -168,6 +186,7 @@ def login():
     session["user_id"] = fresh_user["id"]
     session["username"] = fresh_user["username"]
     session["role"] = fresh_user["role"]
+    session["session_version"] = fresh_user["session_version"] if "session_version" in fresh_user.keys() else 1
     session.permanent = True
     csrf_token = rotate_csrf_token()
     g.current_user = fresh_user
@@ -218,7 +237,7 @@ def change_own_password():
     db = get_db()
     with write_transaction(db):
         db.execute(
-            "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+            "UPDATE users SET password_hash = ?, must_change_password = 0, session_version = session_version + 1 WHERE id = ?",
             (hash_password(new_pwd), user["id"]),
         )
         log_audit(
@@ -230,6 +249,117 @@ def change_own_password():
         )
         updated = db.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
 
+    session["session_version"] = updated["session_version"]
     csrf_token = rotate_csrf_token()
     g.current_user = updated
     return jsonify({"ok": True, "csrfToken": csrf_token, "user": serialize_user(updated)})
+
+
+@auth_bp.route("/api/auth/reset-token/<token>", methods=["GET"])
+def validate_reset_token(token: str):
+    db = get_db()
+    ip_addr = get_client_ip()
+    allowed, retry_after = check_login_rate_limit(db, ip_addr, "")
+    if not allowed:
+        resp = make_response(
+            jsonify(
+                {
+                    "valid": False,
+                    "error": f"Too many attempts. Try again in {retry_after} seconds.",
+                    "code": "RATE_LIMITED",
+                }
+            ),
+            429,
+        )
+        resp.headers["Retry-After"] = str(retry_after)
+        return resp
+
+    row = lookup_valid_reset_token(db, token)
+    if not row:
+        return jsonify({"valid": False, "error": "This recovery link is invalid or has expired."}), 400
+    return jsonify(
+        {
+            "valid": True,
+            "username": row["username"],
+            "displayName": row["display_name"],
+            "expiresAt": row["expires_at"],
+        }
+    )
+
+
+@auth_bp.route("/api/auth/complete-reset", methods=["POST"])
+def complete_password_reset():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+
+    token = str(body.get("token") or "").strip()
+    new_pwd = str(body.get("newPassword") or "")
+    if not token:
+        return jsonify({"error": "Recovery token is required."}), 400
+
+    db = get_db()
+    ip_addr = get_client_ip()
+    allowed, retry_after = check_login_rate_limit(db, ip_addr, "")
+    if not allowed:
+        resp = make_response(
+            jsonify(
+                {
+                    "error": f"Too many attempts. Try again in {retry_after} seconds.",
+                    "code": "RATE_LIMITED",
+                }
+            ),
+            429,
+        )
+        resp.headers["Retry-After"] = str(retry_after)
+        return resp
+
+    min_len = int(current_app.config.get("MIN_PASSWORD_LENGTH", 10))
+    err = validate_password_strength(new_pwd, min_length=min_len)
+    if err:
+        return jsonify({"error": err}), 400
+
+    now = utc_now_iso()
+    with write_transaction(db):
+        row = lookup_valid_reset_token(db, token)
+        if not row:
+            return jsonify({"error": "This recovery link is invalid or has expired."}), 400
+
+        db.execute(
+            """
+            UPDATE users
+            SET password_hash = ?, must_change_password = 0, session_version = session_version + 1, last_login_at = ?
+            WHERE id = ?
+            """,
+            (hash_password(new_pwd), now, row["user_id"]),
+        )
+        db.execute(
+            "UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?",
+            (now, row["token_hash"]),
+        )
+        db.execute(
+            "DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL",
+            (row["user_id"],),
+        )
+        unlock_user_account(db, row["username"], in_transaction=True)
+        log_audit(
+            db,
+            action="password_reset_completed",
+            target_type="user",
+            target_id=str(row["user_id"]),
+            details={"username": row["username"]},
+            user_id=row["user_id"],
+            username=row["username"],
+            actor_ip=ip_addr,
+        )
+        fresh_user = db.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+
+    session.clear()
+    session["user_id"] = fresh_user["id"]
+    session["username"] = fresh_user["username"]
+    session["role"] = fresh_user["role"]
+    session["session_version"] = fresh_user["session_version"]
+    session.permanent = True
+    csrf_token = rotate_csrf_token()
+    g.current_user = fresh_user
+    return jsonify({"ok": True, "csrfToken": csrf_token, "user": serialize_user(fresh_user)})

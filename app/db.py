@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -227,6 +227,25 @@ def _apply_migration_v3(conn: sqlite3.Connection):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_classes_active_dates ON classes(archived, start_date, end_date)")
 
 
+def _apply_migration_v4(conn: sqlite3.Connection):
+    _ensure_column(conn, "users", "email", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "users", "session_version", "INTEGER NOT NULL DEFAULT 1")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON password_reset_tokens(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reset_tokens_expires ON password_reset_tokens(expires_at)")
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -407,6 +426,10 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                 version = 2
             if version < 3:
                 _apply_migration_v3(conn)
+                conn.execute("PRAGMA user_version = 3;")
+                version = 3
+            if version < 4:
+                _apply_migration_v4(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()

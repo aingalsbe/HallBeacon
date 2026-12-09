@@ -16,15 +16,18 @@ Every tagged release includes a link to its corresponding GitHub Release page.
   - Added manual **Archive** (defaulting End Date to today if not entered, immediately hiding from active lists and kiosks) and **Restore / Unarchive** workflows, Active/Archived class list tabs, and date-aware overlap detection.
 - **Spreadsheet Import, Export & Template Dates:**
   - Added `StartDate`, `EndDate` (including `"Continuous"`), `Continuous`, and `Archived` support to `.xlsx`/`.csv` import preview/commit/rollback, dynamic template download, and live schedule export (with an `Archived Classes` worksheet).
-- **Staff Account Management & Lockout Recovery:**
-  - Disabled browser autofill on the Add Staff Account username and temporary password inputs (and password reset modal).
-  - Added live lockout visibility in Staff Admin Accounts, one-click **Unlock**, and a **Reset Staff Password** modal that sets a temporary password, forces a password change on next login, and unlocks locked-out accounts.
+- **Staff Account Management, Single-Use Recovery Links & SMTP Email:**
+  - Eliminated browser autofill and accidental password-manager overwrite prompts on the Add Staff Account form (using non-password text input with a one-click strong passphrase **Gen** button and copyable credentials handoff).
+  - Added optional staff email storage (`users.email`), configurable outgoing SMTP email delivery (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `APP_BASE_URL`), and a live SMTP readiness indicator for Super Admins.
+  - Added **Super-Admin-only** lockout visibility, one-click **Unlock**, and **Single-Use Expiring Recovery Links** (`/?reset=<token>`, 60-minute TTL, SHA-256 hashed in SQLite) that unlock the account, invalidate stale sessions, email the link via SMTP (with one-click copy fallback), and take the user directly to a dedicated **"Set Your New Password"** screen.
+  - Enforced `must_change_password` server-side (`403 PASSWORD_CHANGE_REQUIRED`) and across page reloads, and added immediate session invalidation (`users.session_version`) on password changes, recovery links, and role/status updates.
 - **LBC Negative-White Logo Branding:**
   - Replaced the upper-left admin/default header logo with the negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background).
   - Added a scalable, non-intrusive logo to the lower-left of the Door Display and full-bleed Kiosk (`?kiosk=1`) screens, automatically switching to the dark-navy logo (`LBC-logo.png`) when Light theme is active.
 
 ### Upgrade Notes *(Draft)*
-- Automatic, idempotent SQLite schema migration (`v2` → `v3`) runs on startup; existing classes remain active/continuous until dates or archive status are set.
+- Automatic, idempotent SQLite schema migration (`v2` → `v4`) runs on startup; existing classes remain active/continuous until dates or archive status are set.
+- Configure optional `SMTP_*` and `APP_BASE_URL` environment variables (see `.env.example`) to enable automatic recovery emails; without SMTP configured, Super Admins can still generate and copy one-time recovery links manually.
 
 ---
 

@@ -181,6 +181,43 @@
     </form>
   </section>
 
+  <!-- VIEW 2B: SINGLE-USE PASSWORD RECOVERY SCREEN (?reset=<token>) -->
+  <section id="viewResetPassword" class="hidden flex-1 flex items-center justify-center p-4 sm:p-8">
+    <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 space-y-5 shadow-2xl">
+      <div>
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 mb-3">
+          Account Recovery
+        </div>
+        <h2 class="text-xl sm:text-2xl font-bold text-white">Set Your New Password</h2>
+        <p id="resetTokenSubtitle" class="text-sm text-slate-400 mt-1">Validating your one-time recovery link...</p>
+      </div>
+
+      <div id="resetTokenInvalidBox" class="hidden space-y-4">
+        <div id="resetTokenInvalidMsg" class="rounded-xl px-3.5 py-3 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">
+          This recovery link is invalid or has expired.
+        </div>
+        <button id="backToSignInFromResetBtn" type="button" class="w-full py-2.5 rounded-xl text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          Back to Admin Sign In
+        </button>
+      </div>
+
+      <form id="completeResetForm" class="hidden space-y-4">
+        <label class="block text-xs text-slate-400">
+          <span class="block mb-1.5 font-medium text-slate-300">New Password (min 10 characters)</span>
+          <input id="resetNewPwdInput" type="password" autocomplete="new-password" placeholder="Choose a strong password" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3.5 py-2.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </label>
+        <label class="block text-xs text-slate-400">
+          <span class="block mb-1.5 font-medium text-slate-300">Confirm New Password</span>
+          <input id="resetConfirmPwdInput" type="password" autocomplete="new-password" placeholder="Re-enter your new password" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3.5 py-2.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </label>
+        <div id="completeResetError" class="hidden rounded-xl px-3.5 py-2.5 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"></div>
+        <button id="completeResetSubmitBtn" type="submit" class="w-full py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+          Save Password &amp; Sign In
+        </button>
+      </form>
+    </div>
+  </section>
+
   <!-- VIEW 3: EXCEL / CSV UPLOADER -->
   <section id="viewUpload" class="hidden flex-1 p-4 sm:p-8">
     <div class="max-w-6xl mx-auto space-y-6">
@@ -654,10 +691,11 @@
           <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 class="text-base font-semibold text-white">Staff Admin Accounts</h3>
-              <p class="text-xs text-slate-400">Create named accounts so every schedule upload, edit, and cancellation is tracked in the audit log.</p>
+              <p class="text-xs text-slate-400">Super-Admin only. Create named accounts, unlock locked users, and send single-use expiring recovery links.</p>
             </div>
+            <span id="smtpStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700"></span>
           </div>
-          <form id="createUserForm" autocomplete="off" class="p-6 border-b border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <form id="createUserForm" autocomplete="off" class="p-6 border-b border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <label class="block text-xs text-slate-400">
               <span class="block mb-1">Username</span>
               <input id="newUsername" name="staff_create_username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="e.g. justin" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
@@ -667,8 +705,15 @@
               <input id="newDisplayName" name="staff_create_display" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" placeholder="e.g. Justin Pedigo" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
+              <span class="block mb-1">Email (for recovery links)</span>
+              <input id="newUserEmail" name="staff_create_email" type="email" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="e.g. justin@church.org" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </label>
+            <label class="block text-xs text-slate-400">
               <span class="block mb-1">Temporary Password (10+ chars)</span>
-              <input id="newUserPassword" name="staff_create_temp_pwd" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="Strong temp password" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <div class="flex items-center gap-1.5">
+                <input id="newUserPassword" name="staff_create_temp_pwd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="Temp password" required class="w-full min-w-0 font-mono bg-slate-800 text-slate-100 text-xs rounded-lg px-2.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <button id="genNewUserPwdBtn" type="button" title="Generate strong temporary password" class="px-2 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 shrink-0 transition">Gen</button>
+              </div>
             </label>
             <label class="block text-xs text-slate-400">
               <span class="block mb-1">Role</span>
@@ -681,6 +726,16 @@
               Add Staff Account
             </button>
           </form>
+          <div id="newUserHandoffBox" class="hidden px-6 py-4 bg-emerald-950/30 border-b border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-0.5 text-xs">
+              <div class="font-semibold text-emerald-300">Account Created — Share Temporary Credentials</div>
+              <div id="newUserHandoffText" class="text-slate-200 font-mono"></div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="copyNewUserHandoffBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">Copy Message</button>
+              <button id="dismissNewUserHandoffBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Dismiss</button>
+            </div>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
               <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
@@ -826,33 +881,37 @@
     </form>
   </div>
 
-  <!-- RESET STAFF PASSWORD / UNLOCK MODAL -->
-  <div id="resetUserPwdModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <form id="resetUserPwdForm" autocomplete="off" class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-2xl">
+  <!-- SEND SINGLE-USE RECOVERY LINK / UNLOCK MODAL -->
+  <div id="recoveryLinkModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="recoveryLinkForm" autocomplete="off" class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
-        <h3 class="text-lg font-bold text-white">Reset Staff Password</h3>
-        <button id="closeResetUserPwdModalBtn" type="button" class="text-slate-400 hover:text-white text-sm font-semibold">Close</button>
+        <h3 class="text-lg font-bold text-white">Send Password Recovery Link</h3>
+        <button id="closeRecoveryModalBtn" type="button" class="text-slate-400 hover:text-white text-sm font-semibold">Close</button>
       </div>
-      <p id="resetUserPwdSummary" class="text-xs text-slate-300 bg-slate-800/80 rounded-xl px-3 py-2 border border-slate-700"></p>
-      <p id="resetUserLockoutNotice" class="hidden text-xs text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded-xl px-3 py-2"></p>
+      <p id="recoveryUserSummary" class="text-xs text-slate-300 bg-slate-800/80 rounded-xl px-3 py-2 border border-slate-700"></p>
+      <p id="recoveryLockoutNotice" class="hidden text-xs text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded-xl px-3 py-2"></p>
       <label class="block text-xs text-slate-400">
-        <span class="block mb-1 text-slate-300">Temporary Password (min 10 characters)</span>
-        <input id="resetUserTempPwd" name="staff_reset_temp_pwd" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly required placeholder="Enter temporary password" class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <span class="block mb-1 text-slate-300">Staff Email Address</span>
+        <input id="recoveryEmailInput" name="staff_recovery_email" type="email" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="staff@church.org" class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       </label>
-      <div class="space-y-2">
-        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-          <input id="resetUserForceChangeCheck" type="checkbox" checked class="accent-indigo-500" />
-          <span>Force user to change password on next login</span>
-        </label>
-        <label id="resetUserUnlockWrap" class="hidden flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-          <input id="resetUserUnlockCheck" type="checkbox" checked class="accent-indigo-500" />
-          <span>Unlock account immediately</span>
-        </label>
+      <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+        <input id="recoverySendEmailCheck" type="checkbox" checked class="accent-indigo-500" />
+        <span id="recoverySendEmailLabel">Send one-time recovery link via SMTP email</span>
+      </label>
+      <p class="text-xs text-slate-400">
+        Generating a recovery link immediately unlocks this account, signs out any old sessions, and issues a single-use link valid for <span id="recoveryTtlText">60</span> minutes.
+      </p>
+      <div id="recoveryError" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"></div>
+      <div id="recoveryResultBox" class="hidden rounded-xl bg-slate-950/70 border border-slate-700 p-3.5 space-y-2.5">
+        <div id="recoveryResultStatus" class="text-xs font-semibold"></div>
+        <div class="flex items-center gap-2">
+          <input id="recoveryLinkOutput" type="text" readonly class="w-full min-w-0 font-mono text-xs bg-slate-900 text-slate-200 rounded-lg px-2.5 py-1.5 border border-slate-700" />
+          <button id="copyRecoveryLinkBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shrink-0 transition">Copy Link</button>
+        </div>
       </div>
-      <div id="resetUserPwdError" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"></div>
       <div class="flex justify-end gap-2">
-        <button id="cancelResetUserPwdBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Cancel</button>
-        <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Save Temporary Password</button>
+        <button id="cancelRecoveryModalBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Close</button>
+        <button id="recoverySubmitBtn" type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Unlock &amp; Send Recovery Link</button>
       </div>
     </form>
   </div>

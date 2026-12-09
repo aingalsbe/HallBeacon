@@ -83,12 +83,15 @@ async function apiFetch(url, options = {}, _retriedCsrf = false) {
     if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
   }
   const res = await fetch(url, { ...options, method, headers });
-  if (res.status === 403 && !_retriedCsrf) {
+  if (res.status === 403) {
     const clone = res.clone();
     const body = await clone.json().catch(() => ({}));
-    if (body.code === 'CSRF_ERROR') {
+    if (body.code === 'CSRF_ERROR' && !_retriedCsrf) {
       await checkAuthStatus();
       return apiFetch(url, options, true);
+    }
+    if (body.code === 'PASSWORD_CHANGE_REQUIRED') {
+      openPasswordModal(true);
     }
   }
   return res;
@@ -306,6 +309,9 @@ async function checkAuthStatus() {
     isAdminUnlocked = Boolean(data.authenticated);
     currentUser = data.user || null;
     updateAuthUI();
+    if (isAdminUnlocked && currentUser && currentUser.mustChangePassword && !isKioskMode) {
+      openPasswordModal(true);
+    }
   } catch (err) {}
 }
 
@@ -823,10 +829,35 @@ let agPreviewLight = false;
 let activeSwapClassId = null;
 let activeArchiveClassId = null;
 let activeUnarchiveClassId = null;
-let activeResetUserId = null;
+let activeRecoveryUserId = null;
+let activeResetToken = null;
 let pendingDeleteAgeGroupId = null;
 let adminUsersCache = [];
+let smtpConfigured = false;
+let resetTtlMinutes = 60;
+let lastCreatedUserHandoff = '';
 let createEndDateManuallyEdited = false;
+
+function generateStrongTempPassword() {
+  const words = [
+    'Cedar', 'River', 'Olive', 'Grace', 'Harbor', 'Maple',
+    'Summit', 'Creek', 'Meadow', 'Anchor', 'Beacon', 'Valley',
+    'Timber', 'Bridge', 'Garden', 'Brook', 'Pine', 'Stone'
+  ];
+  const symbols = ['!', '#', '@', '$', '%', '&'];
+  const buf = new Uint32Array(4);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < 4; i++) buf[i] = Math.floor(Math.random() * 1e9);
+  }
+  const w1 = words[buf[0] % words.length];
+  let w2 = words[buf[1] % words.length];
+  if (w2 === w1) w2 = words[(buf[1] + 1) % words.length];
+  const digits = String(1000 + (buf[2] % 9000));
+  const sym = symbols[buf[3] % symbols.length];
+  return `${w1}-${w2}-${digits}${sym}`;
+}
 
 function syncCreateClassDateDefaults(force = false) {
   const startEl = document.getElementById('newClassStartDate');
@@ -1181,31 +1212,82 @@ function openUnarchiveModal(classId) {
   document.getElementById('unarchiveClassModal').classList.remove('hidden');
 }
 
-function openResetUserPwdModal(userId) {
+function openRecoveryLinkModal(userId) {
   const u = adminUsersCache.find(item => item.id === userId);
   if (!u) return;
-  activeResetUserId = userId;
-  document.getElementById('resetUserPwdError').classList.add('hidden');
-  document.getElementById('resetUserPwdSummary').textContent = `${u.displayName} (@${u.username}) · ${u.role === 'super_admin' ? 'Super Admin' : 'Admin'}`;
+  activeRecoveryUserId = userId;
+  document.getElementById('recoveryError').classList.add('hidden');
+  document.getElementById('recoveryResultBox').classList.add('hidden');
+  document.getElementById('recoveryUserSummary').textContent =
+    `${u.displayName} (@${u.username}) · ${u.role === 'super_admin' ? 'Super Admin' : 'Admin'}`;
+  document.getElementById('recoveryTtlText').textContent = String(resetTtlMinutes || 60);
 
-  const lockNotice = document.getElementById('resetUserLockoutNotice');
-  const unlockWrap = document.getElementById('resetUserUnlockWrap');
-  const unlockCheck = document.getElementById('resetUserUnlockCheck');
+  const lockNotice = document.getElementById('recoveryLockoutNotice');
   if (u.isLockedOut) {
     const mins = Math.max(1, Math.ceil((u.retryAfterSeconds || 60) / 60));
-    lockNotice.textContent = `Account is currently locked out (${mins} min remaining after ${u.failedAttempts || 0} failed attempts).`;
+    lockNotice.textContent = `Account is currently locked out (${mins} min remaining after ${u.failedAttempts || 0} failed attempts). Generating a recovery link will unlock it immediately.`;
     lockNotice.classList.remove('hidden');
-    unlockWrap.classList.remove('hidden');
-    unlockCheck.checked = true;
   } else {
     lockNotice.classList.add('hidden');
-    unlockWrap.classList.add('hidden');
-    unlockCheck.checked = false;
   }
 
-  document.getElementById('resetUserForceChangeCheck').checked = true;
-  resetNoAutofillInputs(document.getElementById('resetUserPwdForm'));
-  document.getElementById('resetUserPwdModal').classList.remove('hidden');
+  const emailInput = document.getElementById('recoveryEmailInput');
+  emailInput.value = u.email || '';
+
+  const sendCheck = document.getElementById('recoverySendEmailCheck');
+  const sendLabel = document.getElementById('recoverySendEmailLabel');
+  if (smtpConfigured) {
+    sendCheck.checked = Boolean(u.email);
+    sendLabel.textContent = 'Send one-time recovery link via SMTP email';
+  } else {
+    sendCheck.checked = false;
+    sendLabel.textContent = 'Send via SMTP email (not configured in .env — link will be copyable)';
+  }
+
+  document.getElementById('recoverySubmitBtn').textContent = u.isLockedOut
+    ? 'Unlock & Generate Recovery Link'
+    : 'Generate Recovery Link';
+  document.getElementById('recoveryLinkModal').classList.remove('hidden');
+}
+
+async function startPasswordRecoveryFlow(token) {
+  activeResetToken = token;
+  document.getElementById('viewDisplay').classList.add('hidden');
+  document.getElementById('viewUpload').classList.add('hidden');
+  document.getElementById('viewAdmin').classList.add('hidden');
+  document.getElementById('viewLogin').classList.add('hidden');
+  document.getElementById('simulatorControls').classList.add('hidden');
+  document.getElementById('viewResetPassword').classList.remove('hidden');
+
+  const subtitle = document.getElementById('resetTokenSubtitle');
+  const invalidBox = document.getElementById('resetTokenInvalidBox');
+  const invalidMsg = document.getElementById('resetTokenInvalidMsg');
+  const form = document.getElementById('completeResetForm');
+  const errEl = document.getElementById('completeResetError');
+
+  subtitle.textContent = 'Validating your one-time recovery link...';
+  invalidBox.classList.add('hidden');
+  form.classList.add('hidden');
+  errEl.classList.add('hidden');
+
+  try {
+    const res = await fetch(`/api/auth/reset-token/${encodeURIComponent(token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.valid) {
+      subtitle.textContent = 'Recovery link unavailable';
+      invalidMsg.textContent = data.error || 'This recovery link is invalid or has expired.';
+      invalidBox.classList.remove('hidden');
+      return;
+    }
+    subtitle.textContent = `Account: ${data.displayName} (@${data.username}). Choose a new password to complete recovery.`;
+    document.getElementById('resetNewPwdInput').value = '';
+    document.getElementById('resetConfirmPwdInput').value = '';
+    form.classList.remove('hidden');
+  } catch (err) {
+    subtitle.textContent = 'Could not validate recovery link';
+    invalidMsg.textContent = 'Network error while validating recovery link. Please try again.';
+    invalidBox.classList.remove('hidden');
+  }
 }
 
 function openDeleteAgeModal(groupId, classCount, roomCount) {
@@ -1536,6 +1618,17 @@ async function fetchAdminUsers() {
     const res = await apiFetch('/api/users');
     if (!res.ok) return;
     const data = await res.json();
+    smtpConfigured = Boolean(data.smtpConfigured);
+    resetTtlMinutes = Number(data.resetTtlMinutes || 60);
+    const smtpBadge = document.getElementById('smtpStatusBadge');
+    if (smtpBadge) {
+      smtpBadge.textContent = smtpConfigured
+        ? 'SMTP Email: Ready'
+        : 'SMTP Not Configured · Copyable Links Only';
+      smtpBadge.className = smtpConfigured
+        ? 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+        : 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30';
+    }
     renderUsersTable(data.users || []);
   } catch (err) {}
 }
@@ -1584,14 +1677,16 @@ function renderUsersTable(users) {
           })
         );
       }
-      actionNodes.push(
-        el('button', {
-          type: 'button',
-          'data-reset-user-pwd': String(u.id),
-          className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isLockedOut ? 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border-indigo-500/40' : 'bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border-slate-700'}`,
-          text: u.isLockedOut ? 'Unlock & Reset Pwd' : 'Reset Pwd'
-        })
-      );
+      if (u.isActive) {
+        actionNodes.push(
+          el('button', {
+            type: 'button',
+            'data-open-recovery': String(u.id),
+            className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isLockedOut ? 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border-indigo-500/40' : 'bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border-slate-700'}`,
+            text: u.isLockedOut ? 'Unlock & Recover' : 'Recovery Link'
+          })
+        );
+      }
       actionNodes.push(
         el('button', {
           type: 'button',
@@ -1603,11 +1698,13 @@ function renderUsersTable(users) {
       );
     }
 
+    const userMetaNodes = [
+      el('div', { className: 'font-semibold text-white', text: u.displayName }),
+      el('div', { className: 'text-xs text-slate-400', text: u.email ? `@${u.username} · ${u.email}` : `@${u.username}` })
+    ];
+
     const tr = el('tr', { className: u.isLockedOut ? 'bg-amber-950/20 hover:bg-amber-950/30' : 'hover:bg-slate-800/40' }, [
-      el('td', { className: 'px-4 py-3' }, [
-        el('div', { className: 'font-semibold text-white', text: u.displayName }),
-        el('div', { className: 'text-xs text-slate-400', text: `@${u.username}` })
-      ]),
+      el('td', { className: 'px-4 py-3' }, userMetaNodes),
       el('td', { className: 'px-4 py-3 text-xs uppercase tracking-wide text-indigo-300 font-semibold', text: u.role === 'super_admin' ? 'Super Admin' : 'Admin' }),
       el('td', { className: 'px-4 py-3' }, [
         el('div', { className: 'flex flex-wrap items-center gap-1.5' }, statusBadges)
@@ -1949,6 +2046,7 @@ function setTabClasses(tab) {
 
 function switchTab(tab) {
   currentTab = tab;
+  document.getElementById('viewResetPassword').classList.add('hidden');
   if ((tab === 'upload' || tab === 'admin') && !isAdminUnlocked) {
     pendingAdminTab = tab;
     document.getElementById('viewDisplay').classList.add('hidden');
@@ -2046,23 +2144,47 @@ document.getElementById('changePasswordForm').addEventListener('submit', async (
   fetchAuditLog();
 });
 
+document.getElementById('genNewUserPwdBtn').addEventListener('click', () => {
+  const pwdInput = document.getElementById('newUserPassword');
+  if (pwdInput.hasAttribute('readonly')) pwdInput.removeAttribute('readonly');
+  pwdInput.value = generateStrongTempPassword();
+});
+
+document.getElementById('copyNewUserHandoffBtn').addEventListener('click', () => {
+  if (!lastCreatedUserHandoff) return;
+  copyTextToClipboard(lastCreatedUserHandoff);
+  showAdminToast('Copied staff login details to clipboard.');
+});
+
+document.getElementById('dismissNewUserHandoffBtn').addEventListener('click', () => {
+  lastCreatedUserHandoff = '';
+  document.getElementById('newUserHandoffBox').classList.add('hidden');
+});
+
 document.getElementById('createUserForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const username = document.getElementById('newUsername').value.trim();
   const displayName = document.getElementById('newDisplayName').value.trim();
+  const email = document.getElementById('newUserEmail').value.trim();
   const password = document.getElementById('newUserPassword').value;
   const role = document.getElementById('newUserRole').value;
 
   const res = await apiFetch('/api/users', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, displayName, password, role, mustChangePassword: true })
+    body: JSON.stringify({ username, displayName, email, password, role, mustChangePassword: true })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     showAdminToast(data.error || 'Could not create staff account.', { isError: true });
     return;
   }
+  const baseUrl = window.location.origin;
+  lastCreatedUserHandoff =
+    `LBC Classroom Signs Admin Access (${baseUrl})\nUsername: ${data.user.username}\nTemporary Password: ${password}\nYou will be asked to choose a new password when you sign in.`;
+  document.getElementById('newUserHandoffText').textContent = `Username: ${data.user.username} · Temp Password: ${password}`;
+  document.getElementById('newUserHandoffBox').classList.remove('hidden');
+
   e.target.reset();
   resetNoAutofillInputs(e.target);
   showAdminToast(`Created staff account @${data.user.username}.`);
@@ -2087,9 +2209,9 @@ document.getElementById('adminUsersBody').addEventListener('click', async (e) =>
     return;
   }
 
-  const resetPwdBtn = e.target.closest('[data-reset-user-pwd]');
-  if (resetPwdBtn) {
-    openResetUserPwdModal(Number(resetPwdBtn.getAttribute('data-reset-user-pwd')));
+  const recoveryBtn = e.target.closest('[data-open-recovery]');
+  if (recoveryBtn) {
+    openRecoveryLinkModal(Number(recoveryBtn.getAttribute('data-open-recovery')));
     return;
   }
 
@@ -2112,35 +2234,113 @@ document.getElementById('adminUsersBody').addEventListener('click', async (e) =>
   fetchAuditLog();
 });
 
-document.getElementById('closeResetUserPwdModalBtn').addEventListener('click', () => document.getElementById('resetUserPwdModal').classList.add('hidden'));
-document.getElementById('cancelResetUserPwdBtn').addEventListener('click', () => document.getElementById('resetUserPwdModal').classList.add('hidden'));
-document.getElementById('resetUserPwdForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  if (!activeResetUserId) return;
-  const errEl = document.getElementById('resetUserPwdError');
-  errEl.classList.add('hidden');
-  const password = document.getElementById('resetUserTempPwd').value;
-  const mustChangePassword = document.getElementById('resetUserForceChangeCheck').checked;
-  const unlock = document.getElementById('resetUserUnlockCheck').checked;
+document.getElementById('closeRecoveryModalBtn').addEventListener('click', () => document.getElementById('recoveryLinkModal').classList.add('hidden'));
+document.getElementById('cancelRecoveryModalBtn').addEventListener('click', () => document.getElementById('recoveryLinkModal').classList.add('hidden'));
+document.getElementById('copyRecoveryLinkBtn').addEventListener('click', () => {
+  const url = document.getElementById('recoveryLinkOutput').value;
+  if (!url) return;
+  copyTextToClipboard(url);
+  showAdminToast('Copied one-time recovery link to clipboard.');
+});
 
-  const res = await apiFetch(`/api/users/${activeResetUserId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password, mustChangePassword, unlock })
-  });
-  if (res.status === 401) { handleAuthExpired(); return; }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    errEl.textContent = data.error || 'Could not reset staff password.';
+document.getElementById('recoveryLinkForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeRecoveryUserId) return;
+  const errEl = document.getElementById('recoveryError');
+  const resultBox = document.getElementById('recoveryResultBox');
+  const resultStatus = document.getElementById('recoveryResultStatus');
+  const linkOut = document.getElementById('recoveryLinkOutput');
+  const submitBtn = document.getElementById('recoverySubmitBtn');
+  errEl.classList.add('hidden');
+  resultBox.classList.add('hidden');
+
+  const email = document.getElementById('recoveryEmailInput').value.trim();
+  const sendEmail = document.getElementById('recoverySendEmailCheck').checked;
+  const prevText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = sendEmail ? 'Sending...' : 'Generating...';
+
+  try {
+    const res = await apiFetch(`/api/users/${activeRecoveryUserId}/reset-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, sendEmail })
+    });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errEl.textContent = data.error || 'Could not generate recovery link.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    linkOut.value = data.resetUrl || '';
+    if (data.emailSent) {
+      resultStatus.className = 'text-xs font-semibold text-emerald-300';
+      resultStatus.textContent = `Recovery email sent to ${data.recipientEmail} (expires in ${data.expiresMinutes} min). You can also copy the link below:`;
+      showAdminToast(`Unlocked & emailed recovery link to ${data.recipientEmail}.`);
+    } else {
+      resultStatus.className = 'text-xs font-semibold text-amber-300';
+      const reason = data.emailError ? ` (${data.emailError})` : '';
+      resultStatus.textContent = `Account unlocked and one-time link ready${reason}. Copy and share this link (expires in ${data.expiresMinutes} min):`;
+      showAdminToast(`Unlocked @${data.user.username} and generated one-time recovery link.`);
+    }
+    resultBox.classList.remove('hidden');
+    fetchAdminUsers();
+    fetchAuditLog();
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = prevText;
+  }
+});
+
+document.getElementById('backToSignInFromResetBtn').addEventListener('click', () => {
+  activeResetToken = null;
+  window.history.replaceState({}, '', '/');
+  switchTab('admin');
+});
+
+document.getElementById('completeResetForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeResetToken) return;
+  const newPassword = document.getElementById('resetNewPwdInput').value;
+  const confirmPassword = document.getElementById('resetConfirmPwdInput').value;
+  const errEl = document.getElementById('completeResetError');
+  errEl.classList.add('hidden');
+
+  if (newPassword !== confirmPassword) {
+    errEl.textContent = 'Passwords do not match.';
     errEl.classList.remove('hidden');
     return;
   }
-  document.getElementById('resetUserPwdModal').classList.add('hidden');
-  activeResetUserId = null;
-  resetNoAutofillInputs(e.target);
-  showAdminToast(`Updated temporary password${unlock ? ' & unlocked' : ''} for @${data.user.username}.`);
-  fetchAdminUsers();
-  fetchAuditLog();
+
+  const btn = document.getElementById('completeResetSubmitBtn');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  try {
+    const res = await fetch('/api/auth/complete-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: activeResetToken, newPassword })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errEl.textContent = data.error || 'Could not complete password recovery.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    csrfToken = data.csrfToken || '';
+    currentUser = data.user || null;
+    isAdminUnlocked = true;
+    activeResetToken = null;
+    window.history.replaceState({}, '', '/');
+    updateAuthUI();
+    switchTab('admin');
+    showAdminToast('Password updated! You are now signed in.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save Password & Sign In';
+  }
 });
 
 document.getElementById('refreshAuditBtn').addEventListener('click', fetchAuditLog);
@@ -2934,11 +3134,15 @@ dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classLis
 (async function init() {
   setupNoAutofillGuards();
   const params = new URLSearchParams(window.location.search);
+  const resetToken = params.get('reset');
   if (params.get('kiosk') === '1') {
     setLiveClock(true);
     setKioskMode(true, { hideExit: true });
   }
   await Promise.all([checkAuthStatus(), fetchServerState(true)]);
+  if (resetToken && params.get('kiosk') !== '1') {
+    await startPasswordRecoveryFlow(resetToken);
+  }
   // Tick live clock & countdowns every 5 seconds on the iPad without hitting the network
   setInterval(() => {
     if (currentTab === 'display' && useLiveClock) renderDisplay();

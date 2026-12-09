@@ -79,6 +79,18 @@ TRUSTED_PROXY_COUNT=1
 TRUST_CLOUDFLARE=true
 CHURCH_TIMEZONE=America/Chicago
 GUNICORN_WORKERS=2
+
+# Optional: Outgoing SMTP for single-use staff password recovery links
+APP_BASE_URL=https://lbcsigns.hipfog.com
+SMTP_HOST=smtp.example.org
+SMTP_PORT=587
+SMTP_USERNAME=signs@example.org
+SMTP_PASSWORD=<app-password-or-smtp-key>
+SMTP_FROM_EMAIL=signs@example.org
+SMTP_FROM_NAME="LBC Classroom Signs"
+SMTP_USE_TLS=true
+SMTP_USE_SSL=false
+PASSWORD_RESET_TTL_MINUTES=60
 ```
 
 > **Volume permissions note:** Because the container runs as non-root `appuser` (UID `1000`), ensure `./data` on the host is writable by UID `1000` (`chown -R 1000:1000 ./data`) before starting the updated container.

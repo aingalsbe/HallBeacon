@@ -97,17 +97,10 @@ def test_multi_admin_rbac_and_immediate_revocation(tmp_path):
     assert jdata["user"]["mustChangePassword"] is True
     staff_headers = {"X-CSRF-Token": jdata["csrfToken"]}
 
-    # Staff admin can edit rooms, but CANNOT list/create users (403)
-    assert staff_client.patch("/api/rooms/101", json={"note": "Justin notice"}, headers=staff_headers).status_code == 200
-    assert staff_client.get("/api/users").status_code == 403
-    assert (
-        staff_client.post(
-            "/api/users",
-            json={"username": "evil", "displayName": "Evil", "password": "EvilPassword123!"},
-            headers=staff_headers,
-        ).status_code
-        == 403
-    )
+    # Staff admin with mustChangePassword=True is blocked server-side until password is changed
+    blocked_edit = staff_client.patch("/api/rooms/101", json={"note": "Blocked before pwd change"}, headers=staff_headers)
+    assert blocked_edit.status_code == 403
+    assert blocked_edit.get_json()["code"] == "PASSWORD_CHANGE_REQUIRED"
 
     # Staff admin changes own password -> rotates CSRF token & clears mustChangePassword
     cp = staff_client.post(
@@ -123,7 +116,18 @@ def test_multi_admin_rbac_and_immediate_revocation(tmp_path):
     # Old CSRF token must now be rejected (403)
     assert staff_client.patch("/api/rooms/101", json={"note": "Old token"}, headers=staff_headers).status_code == 403
     staff_headers = {"X-CSRF-Token": new_staff_csrf}
+
+    # Staff admin can now edit rooms, but still CANNOT list/create users (403)
     assert staff_client.patch("/api/rooms/101", json={"note": "New token"}, headers=staff_headers).status_code == 200
+    assert staff_client.get("/api/users").status_code == 403
+    assert (
+        staff_client.post(
+            "/api/users",
+            json={"username": "evil", "displayName": "Evil", "password": "EvilPassword123!"},
+            headers=staff_headers,
+        ).status_code
+        == 403
+    )
 
     # Super admin deactivates Justin -> Justin's active session is revoked immediately!
     deact = super_client.patch(f"/api/users/{justin_id}", json={"isActive": False}, headers=super_headers)

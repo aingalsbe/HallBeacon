@@ -357,8 +357,146 @@ def test_account_lockout_unlock_temp_password_reset_and_no_autofill(app_instance
     assert login_after_reset.status_code == 200
     assert login_after_reset.get_json()["user"]["mustChangePassword"] is True
 
-    # Verify Add Staff Account form disables browser autofill
+    # Verify Add Staff Account form disables browser autofill and uses non-password text input
     html = Path("public/index.html").read_text(encoding="utf-8")
     assert 'id="createUserForm" autocomplete="off"' in html
     assert 'id="newUsername" name="staff_create_username" type="text" autocomplete="off"' in html
-    assert 'id="newUserPassword" name="staff_create_temp_pwd" type="password" autocomplete="new-password"' in html
+    assert 'id="newUserPassword" name="staff_create_temp_pwd" type="text" autocomplete="off"' in html
+    assert 'id="viewResetPassword"' in html
+
+
+def test_single_use_recovery_link_smtp_delivery_and_session_invalidation(tmp_path, monkeypatch):
+    sent_messages = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=10):
+            self.host = host
+            self.port = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, user, pwd):
+            self.logged_in = (user, pwd)
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+
+    monkeypatch.setattr("app.services.mailer.smtplib.SMTP", FakeSMTP)
+
+    app = create_app(
+        {
+            "TESTING": True,
+            "DB_PATH": tmp_path / "recovery.db",
+            "LEGACY_JSON_PATH": tmp_path / "none.json",
+            "INITIAL_ADMIN_USERNAME": "admin",
+            "INITIAL_ADMIN_PASSWORD": "SuperAdminPassword1!",
+            "SECRET_KEY": "recovery-test-secret-key-at-least-32-bytes!",
+            "TRUSTED_PROXY_COUNT": 1,
+            "LOGIN_USER_MAX_ATTEMPTS": 2,
+            "LOGIN_LOCKOUT_SECONDS": 600,
+            "APP_BASE_URL": "https://lbcsigns.hipfog.com",
+            "SMTP_HOST": "smtp.example.org",
+            "SMTP_PORT": 587,
+            "SMTP_USERNAME": "signs@example.org",
+            "SMTP_PASSWORD": "smtp-secret-password",
+            "SMTP_FROM_EMAIL": "signs@example.org",
+            "SMTP_USE_TLS": True,
+        }
+    )
+
+    super_client = app.test_client()
+    super_headers = _auth_headers(super_client, "admin", "SuperAdminPassword1!")
+
+    # Create staff account with email
+    cr = super_client.post(
+        "/api/users",
+        json={
+            "username": "justin",
+            "displayName": "Justin Pedigo",
+            "email": "justin@example.org",
+            "password": "JustinInitialPassword1!",
+            "role": "admin",
+            "mustChangePassword": False,
+        },
+        headers=super_headers,
+    )
+    assert cr.status_code == 201
+    justin_id = cr.get_json()["user"]["id"]
+
+    # Justin has an active session on device 1
+    justin_device1 = app.test_client()
+    j1_headers = _auth_headers(justin_device1, "justin", "JustinInitialPassword1!")
+    assert justin_device1.patch("/api/rooms/101", json={"note": "Before reset"}, headers=j1_headers).status_code == 200
+
+    # Standard admin CANNOT issue recovery links or unlock accounts (403)
+    assert justin_device1.post(f"/api/users/{justin_id}/reset-link", json={}, headers=j1_headers).status_code == 403
+    assert justin_device1.post(f"/api/users/{justin_id}/unlock", headers=j1_headers).status_code == 403
+
+    # Lock Justin out from another device
+    justin_device2 = app.test_client()
+    j2_ip = {"X-Forwarded-For": "198.51.100.88"}
+    assert _login(justin_device2, "justin", "wrong1", j2_ip).status_code == 401
+    assert _login(justin_device2, "justin", "wrong2", j2_ip).status_code == 429
+
+    # Super admin issues single-use recovery link -> emails via SMTP, unlocks, invalidates device 1 session
+    rec_res = super_client.post(
+        f"/api/users/{justin_id}/reset-link",
+        json={"sendEmail": True},
+        headers=super_headers,
+    )
+    assert rec_res.status_code == 200
+    rec_data = rec_res.get_json()
+    assert rec_data["emailSent"] is True
+    assert rec_data["smtpConfigured"] is True
+    assert rec_data["user"]["isLockedOut"] is False
+    assert rec_data["resetUrl"].startswith("https://lbcsigns.hipfog.com/?reset=")
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["To"] == "justin@example.org"
+
+    # Device 1's old session is immediately invalidated by session_version bump!
+    assert justin_device1.patch("/api/rooms/101", json={"note": "Stale session"}, headers=j1_headers).status_code == 401
+
+    raw_token = rec_data["resetUrl"].split("?reset=", 1)[1]
+
+    # Token validates cleanly
+    val_res = justin_device2.get(f"/api/auth/reset-token/{raw_token}", headers=j2_ip)
+    assert val_res.status_code == 200
+    assert val_res.get_json()["valid"] is True
+    assert val_res.get_json()["username"] == "justin"
+
+    # Complete recovery with new strong password -> signs user in & burns token
+    comp_res = justin_device2.post(
+        "/api/auth/complete-reset",
+        json={"token": raw_token, "newPassword": "JustinBrandNewPassword2027!"},
+        headers=j2_ip,
+    )
+    assert comp_res.status_code == 200
+    comp_data = comp_res.get_json()
+    assert comp_data["user"]["username"] == "justin"
+    assert comp_data["user"]["mustChangePassword"] is False
+
+    # Reusing the single-use token is rejected
+    assert justin_device2.get(f"/api/auth/reset-token/{raw_token}", headers=j2_ip).status_code == 400
+    assert (
+        justin_device2.post(
+            "/api/auth/complete-reset",
+            json={"token": raw_token, "newPassword": "AnotherStrongPassword2027!"},
+            headers=j2_ip,
+        ).status_code
+        == 400
+    )
+
+    # New session works immediately
+    new_headers = {"X-CSRF-Token": comp_data["csrfToken"]}
+    assert justin_device2.patch("/api/rooms/101", json={"note": "Recovered!"}, headers=new_headers).status_code == 200
+
