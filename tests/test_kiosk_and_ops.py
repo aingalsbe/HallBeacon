@@ -57,7 +57,7 @@ def test_self_hosted_assets_strict_csp_and_manifest(tmp_path):
     assert 'href="/assets/styles.css"' in html
     assert 'apple-mobile-web-app-capable' in html
     assert 'viewport-fit=cover' in html
-    # LBC white logo belongs in main app header AND lower-left of door/kiosk display footer
+    # White LBC logo belongs in main app header (responsive) AND lower-left of door/kiosk display footer
     assert 'id="headerLogoPlate"' in html
     assert 'src="/assets/LBC-logo-white.png"' in html
     assert 'id="displayLogo"' in html

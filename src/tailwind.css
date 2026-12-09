@@ -189,9 +189,9 @@ body.kiosk-mode #displayFooter {
 }
 
 body.kiosk-mode #displayLogo {
-  height: clamp(1.35rem, 3.6vmin, 2.75rem);
+  height: clamp(2.25rem, 5.5vmin, 4.25rem);
   width: auto;
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 /* Compact landscape screens (e.g. 8" tablets, 720p displays) */
@@ -219,7 +219,7 @@ body.kiosk-mode #displayLogo {
   }
 
   body.kiosk-mode #displayLogo {
-    height: clamp(1.1rem, 2.8vmin, 1.85rem);
+    height: clamp(1.75rem, 4.2vmin, 2.75rem);
   }
 }
 

@@ -22,8 +22,8 @@ Every tagged release includes a link to its corresponding GitHub Release page.
   - Added **Super-Admin-only** lockout visibility, one-click **Unlock**, and **Single-Use Expiring Recovery Links** (`/?reset=<token>`, 60-minute TTL, SHA-256 hashed in SQLite) that unlock the account, invalidate stale sessions, email the link via SMTP (with one-click copy fallback), and take the user directly to a dedicated **"Set Your New Password"** screen.
   - Enforced `must_change_password` server-side (`403 PASSWORD_CHANGE_REQUIRED`) and across page reloads, and added immediate session invalidation (`users.session_version`) on password changes, recovery links, and role/status updates.
 - **LBC Negative-White Logo Branding:**
-  - Replaced the upper-left admin/default header logo with the negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background).
-  - Added a scalable, non-intrusive logo to the lower-left of the Door Display and full-bleed Kiosk (`?kiosk=1`) screens, automatically switching to the dark-navy logo (`LBC-logo.png`) when Light theme is active.
+  - Replaced the upper-left admin/default header logo with the trimmed negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background) sized to match the prior header height and scale responsively across phone, iPad, and desktop screens.
+  - Added the trimmed, scalable, non-intrusive logo (`LBC-logo-white.png`) to the lower-left of the Door Display and full-bleed Kiosk (`?kiosk=1`) screens, automatically switching to the dark-navy logo (`LBC-logo.png`) when Light theme is active.
 
 ### Upgrade Notes *(Draft)*
 - Automatic, idempotent SQLite schema migration (`v2` → `v4`) runs on startup; existing classes remain active/continuous until dates or archive status are set.
