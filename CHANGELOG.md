@@ -5,6 +5,29 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
+## [Unreleased] — `v1.1.0` *(In Progress)*
+**Target Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.1.0  
+**Branch:** `release/v1.1.0` *(not yet tagged; `BUILD_ID` will be bumped to `v1.1.0` upon final release)*
+
+### Planned / Completed So Far
+- **Class Start & Stop Dates, Continuous Mode & Archiving:**
+  - Added `start_date`, `end_date`, and `archived` columns (SQLite schema `v3`) with defaults of **today** (church timezone) for Start Date and **6 months out, snapped on or after to the class's scheduled Day** for End Date, plus a **Continuous** option that removes the end-date restriction.
+  - Kiosks and Door Displays automatically hide classes before their Start Date, after their End Date, or when archived; classes past their End Date automatically move to Archived.
+  - Added manual **Archive** (defaulting End Date to today if not entered, immediately hiding from active lists and kiosks) and **Restore / Unarchive** workflows, Active/Archived class list tabs, and date-aware overlap detection.
+- **Spreadsheet Import, Export & Template Dates:**
+  - Added `StartDate`, `EndDate` (including `"Continuous"`), `Continuous`, and `Archived` support to `.xlsx`/`.csv` import preview/commit/rollback, dynamic template download, and live schedule export (with an `Archived Classes` worksheet).
+- **Staff Account Management & Lockout Recovery:**
+  - Disabled browser autofill on the Add Staff Account username and temporary password inputs (and password reset modal).
+  - Added live lockout visibility in Staff Admin Accounts, one-click **Unlock**, and a **Reset Staff Password** modal that sets a temporary password, forces a password change on next login, and unlocks locked-out accounts.
+- **LBC Negative-White Logo Branding:**
+  - Replaced the upper-left admin/default header logo with the negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background).
+  - Added a scalable, non-intrusive logo to the lower-left of the Door Display and full-bleed Kiosk (`?kiosk=1`) screens, automatically switching to the dark-navy logo (`LBC-logo.png`) when Light theme is active.
+
+### Upgrade Notes *(Draft)*
+- Automatic, idempotent SQLite schema migration (`v2` → `v3`) runs on startup; existing classes remain active/continuous until dates or archive status are set.
+
+---
+
 ## [v1.0.1](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1) — Full-Bleed Responsive Kiosk Display
 **GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1  
 **Tag:** `v1.0.1`
