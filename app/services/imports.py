@@ -171,14 +171,17 @@ def commit_staged_import(
                 conn.execute(
                     """
                     INSERT INTO classes
-                        (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', 1, ?)
+                        (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', 1, ?)
                     """,
                     (
                         cls["ageGroupId"],
                         cls["roomId"],
                         cls["day"],
                         cls.get("date"),
+                        cls.get("startDate"),
+                        cls.get("endDate"),
+                        1 if cls.get("archived") else 0,
                         cls["start"],
                         cls["end"],
                         cls["title"],
@@ -195,14 +198,17 @@ def commit_staged_import(
                 conn.execute(
                     """
                     INSERT INTO classes
-                        (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin', 1, ?)
+                        (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin', 1, ?)
                     """,
                     (
                         ac["age_group_id"],
                         target_room,
                         ac["day"],
                         ac["date"],
+                        ac.get("start_date"),
+                        ac.get("end_date"),
+                        ac.get("archived", 0),
                         ac["start_time"],
                         ac["end_time"],
                         ac["title"],
@@ -247,14 +253,17 @@ def commit_staged_import(
                 conn.execute(
                     """
                     INSERT INTO classes
-                        (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', 1, ?)
+                        (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', 1, ?)
                     """,
                     (
                         cls["ageGroupId"],
                         cls["roomId"],
                         cls["day"],
                         cls.get("date"),
+                        cls.get("startDate"),
+                        cls.get("endDate"),
+                        1 if cls.get("archived") else 0,
                         cls["start"],
                         cls["end"],
                         cls["title"],
@@ -400,14 +409,17 @@ def rollback_to_snapshot(
             conn.execute(
                 """
                 INSERT INTO classes
-                    (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     ag_id,
                     rid,
                     c["day"],
                     c.get("date"),
+                    c.get("start_date"),
+                    c.get("end_date"),
+                    1 if c.get("archived") else 0,
                     c["start_time"],
                     c["end_time"],
                     c["title"],

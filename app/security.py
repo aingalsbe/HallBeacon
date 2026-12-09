@@ -134,19 +134,73 @@ def record_login_failure(conn: sqlite3.Connection, ip_addr: str, username: str) 
                 locked_now = True
                 retry_after = max(retry_after, window_secs)
 
+            last_ip_val = ip_addr if bucket_key.startswith("user:") else None
             conn.execute(
                 """
-                INSERT INTO auth_rate_limits (bucket_key, failed_attempts, window_start, locked_until)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO auth_rate_limits (bucket_key, failed_attempts, window_start, locked_until, last_ip)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(bucket_key) DO UPDATE SET
                     failed_attempts = excluded.failed_attempts,
                     window_start = excluded.window_start,
-                    locked_until = excluded.locked_until
+                    locked_until = excluded.locked_until,
+                    last_ip = COALESCE(excluded.last_ip, auth_rate_limits.last_ip)
                 """,
-                (bucket_key, attempts, w_start_iso, locked_until_iso),
+                (bucket_key, attempts, w_start_iso, locked_until_iso, last_ip_val),
             )
 
     return locked_now, retry_after
+
+
+def get_user_lockout_map(conn: sqlite3.Connection) -> dict[str, dict]:
+    now = datetime.now(timezone.utc)
+    rows = conn.execute(
+        "SELECT bucket_key, failed_attempts, locked_until, last_ip FROM auth_rate_limits WHERE bucket_key LIKE 'user:%'"
+    ).fetchall()
+    lockouts: dict[str, dict] = {}
+    for row in rows:
+        locked_dt = _parse_iso(row["locked_until"])
+        if not locked_dt or locked_dt <= now:
+            continue
+        uname = row["bucket_key"][5:].strip().lower()
+        retry_secs = max(1, int((locked_dt - now).total_seconds()) + 1)
+        lockouts[uname] = {
+            "isLockedOut": True,
+            "lockedUntil": row["locked_until"],
+            "failedAttempts": int(row["failed_attempts"] or 0),
+            "retryAfterSeconds": retry_secs,
+        }
+    return lockouts
+
+
+def unlock_user_account(
+    conn: sqlite3.Connection,
+    username: str,
+    in_transaction: bool = False,
+) -> dict:
+    uname = (username or "").strip().lower()
+    if not uname:
+        return {"clearedUserBucket": False, "clearedIpBucket": False}
+
+    def _do_unlock() -> dict:
+        row = conn.execute(
+            "SELECT bucket_key, last_ip FROM auth_rate_limits WHERE bucket_key = ?",
+            (f"user:{uname}",),
+        ).fetchone()
+        cleared_user = False
+        cleared_ip = False
+        if row:
+            conn.execute("DELETE FROM auth_rate_limits WHERE bucket_key = ?", (f"user:{uname}",))
+            cleared_user = True
+            last_ip = (row["last_ip"] or "").strip()
+            if last_ip:
+                ip_cur = conn.execute("DELETE FROM auth_rate_limits WHERE bucket_key = ?", (f"ip:{last_ip}",))
+                cleared_ip = ip_cur.rowcount > 0
+        return {"clearedUserBucket": cleared_user, "clearedIpBucket": cleared_ip}
+
+    if in_transaction:
+        return _do_unlock()
+    with write_transaction(conn):
+        return _do_unlock()
 
 
 def clear_user_rate_limit(conn: sqlite3.Connection, username: str):

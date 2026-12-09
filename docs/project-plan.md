@@ -43,7 +43,7 @@
 - **Printable Room QR Setup Sheet** & **Service Worker True-Offline Boot** for full Wi-Fi outage resilience.
 
 ### `v1.4.0` — Hallway TV Overview (`/tv`) & Visitor Directory (`feat/hallway-tv-and-directory`)
-- **1920x1080 Hallway TV Dashboard (`/tv`):** 4-column landscape overview grouped by Age Group with live progress bars, automatic 12-second pagination, LBC branding, Dark/Light theme, per-TV URL filters (`/tv?groups=...`, `/tv?rooms=...`), and shared anti-burn-in idle screensaver when no classes remain.
+- **1920x1080 Hallway TV Dashboard (`/tv`):** 4-column landscape overview grouped by Age Group with live progress bars, automatic 12-second pagination, scalable lower-left LBC logo (`LBC-logo-white.png` in Dark mode / `LBC-logo.png` in Light mode, matching Door Kiosks), Dark/Light theme, per-TV URL filters (`/tv?groups=...`, `/tv?rooms=...`), and shared anti-burn-in idle screensaver when no classes remain.
 - **Mobile Visitor Directory (`/directory`):** QR-code-friendly "Find My Class" search by class title, teacher/leader, room, or age group.
 
 ### `v2.0+` — Future Backlog

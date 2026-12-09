@@ -37,7 +37,8 @@ def hash_password(password: str) -> str:
     return generate_password_hash(str(password))
 
 
-def serialize_user(row: sqlite3.Row) -> dict:
+def serialize_user(row: sqlite3.Row, lockout_info: dict | None = None) -> dict:
+    info = lockout_info or {}
     return {
         "id": row["id"],
         "username": row["username"],
@@ -45,6 +46,10 @@ def serialize_user(row: sqlite3.Row) -> dict:
         "role": row["role"],
         "isActive": bool(row["is_active"]),
         "mustChangePassword": bool(row["must_change_password"]),
+        "isLockedOut": bool(info.get("isLockedOut", False)),
+        "lockedUntil": info.get("lockedUntil"),
+        "failedAttempts": int(info.get("failedAttempts", 0)),
+        "retryAfterSeconds": int(info.get("retryAfterSeconds", 0)),
         "createdAt": row["created_at"],
         "lastLoginAt": row["last_login_at"],
     }

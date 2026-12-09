@@ -1,12 +1,23 @@
-from datetime import datetime, timezone
+import calendar
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import sqlite3
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.db import get_state_version
 
 
 VALID_DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+DAY_TO_PYTHON_WEEKDAY = {
+    "Monday": 0,
+    "Tuesday": 1,
+    "Wednesday": 2,
+    "Thursday": 3,
+    "Friday": 4,
+    "Saturday": 5,
+    "Sunday": 6,
+}
 DAY_ALIASES = {
     "sun": "Sunday",
     "sunday": "Sunday",
@@ -82,13 +93,74 @@ def normalize_date(raw_date) -> str | None:
     if raw_date is None or str(raw_date).strip() == "":
         return None
     text = str(raw_date).strip()
-    if not DATE_RE.match(text):
-        return None
+    if DATE_RE.match(text):
+        try:
+            datetime.strptime(text, "%Y-%m-%d")
+            return text
+        except ValueError:
+            return None
+    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def get_church_today(conn: sqlite3.Connection | None = None, default_tz: str = "America/Chicago") -> str:
+    tz_name = default_tz
+    if conn is not None:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'timezone'").fetchone()
+        if row and row["value"]:
+            tz_name = row["value"]
     try:
-        datetime.strptime(text, "%Y-%m-%d")
-    except ValueError:
-        return None
-    return text
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("America/Chicago")
+    return datetime.now(tz).strftime("%Y-%m-%d")
+
+
+def add_months(base_date: date, months: int) -> date:
+    total_months = (base_date.year * 12 + (base_date.month - 1)) + months
+    year = total_months // 12
+    month = (total_months % 12) + 1
+    day = min(base_date.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def compute_default_end_date(start_date_str: str, class_day: str) -> str:
+    """Return the class's scheduled day of week on or after 6 months from start_date_str."""
+    start_d = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+    six_months_out = add_months(start_d, 6)
+    norm_day = normalize_day(class_day or "") or class_day
+    target_wd = DAY_TO_PYTHON_WEEKDAY.get(norm_day, start_d.weekday())
+    offset = (target_wd - six_months_out.weekday()) % 7
+    return (six_months_out + timedelta(days=offset)).strftime("%Y-%m-%d")
+
+
+def is_class_archived(
+    archived_flag,
+    end_date: str | None,
+    today_str: str | None = None,
+) -> bool:
+    if archived_flag:
+        return True
+    if end_date and today_str and today_str > end_date:
+        return True
+    return False
+
+
+def date_ranges_overlap(
+    start_a: str | None,
+    end_a: str | None,
+    start_b: str | None,
+    end_b: str | None,
+) -> bool:
+    if start_a and end_b and start_a > end_b:
+        return False
+    if start_b and end_a and start_b > end_a:
+        return False
+    return True
 
 
 def resolve_age_group_id(conn: sqlite3.Connection, raw_value: str) -> str | None:
@@ -119,16 +191,20 @@ def find_overlapping_class(
     end_time: str,
     date: str | None = None,
     exclude_class_id: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    today_str: str | None = None,
 ):
     if not room_id:
         return None
     params = [room_id, day, end_time, start_time]
     sql = """
-        SELECT id, title, start_time, end_time, day, date
+        SELECT id, title, start_time, end_time, day, date, start_date, end_date, archived
         FROM classes
         WHERE room_id = ?
           AND day = ?
           AND cancelled = 0
+          AND archived = 0
           AND start_time < ?
           AND end_time > ?
     """
@@ -140,9 +216,14 @@ def find_overlapping_class(
     if exclude_class_id is not None:
         sql += " AND id != ?"
         params.append(exclude_class_id)
-    sql += " LIMIT 1"
-    row = conn.execute(sql, params).fetchone()
-    return dict(row) if row else None
+    rows = conn.execute(sql, params).fetchall()
+    for row in rows:
+        if is_class_archived(row["archived"], row["end_date"], today_str):
+            continue
+        if not date_ranges_overlap(start_date, end_date, row["start_date"], row["end_date"]):
+            continue
+        return dict(row)
+    return None
 
 
 def serialize_age_group(row: sqlite3.Row) -> dict:
@@ -178,7 +259,12 @@ def serialize_room(row: sqlite3.Row) -> dict:
     }
 
 
-def serialize_class(row: sqlite3.Row) -> dict:
+def serialize_class(row: sqlite3.Row, today_str: str | None = None) -> dict:
+    keys = row.keys()
+    start_date = row["start_date"] if "start_date" in keys else None
+    end_date = row["end_date"] if "end_date" in keys else None
+    archived_flag = bool(row["archived"]) if "archived" in keys else False
+    effective_archived = is_class_archived(archived_flag, end_date, today_str)
     return {
         "id": row["id"],
         "room": row["room_id"],
@@ -186,6 +272,11 @@ def serialize_class(row: sqlite3.Row) -> dict:
         "ageGroupId": row["age_group_id"],
         "day": row["day"],
         "date": row["date"],
+        "startDate": start_date,
+        "endDate": end_date,
+        "isContinuous": (end_date is None and not effective_archived),
+        "archived": archived_flag,
+        "isArchived": effective_archived,
         "start": row["start_time"],
         "end": row["end_time"],
         "title": row["title"],
@@ -220,9 +311,10 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
     rooms_map = {r["id"]: r for r in rooms}
 
     day_order = {d: i for i, d in enumerate(VALID_DAYS)}
+    today_str = get_church_today(conn, default_tz=default_tz)
     class_rows = conn.execute("SELECT * FROM classes").fetchall()
     classes = sorted(
-        (serialize_class(r) for r in class_rows),
+        (serialize_class(r, today_str=today_str) for r in class_rows),
         key=lambda c: (
             natural_sort_key(c["roomId"] or "zzzz"),
             day_order.get(c["day"], 99),
@@ -238,6 +330,7 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
         "stateVersion": state_version,
         "buildId": build_id,
         "serverNow": datetime.now(timezone.utc).isoformat(),
+        "churchToday": today_str,
         "settings": settings,
         "ageGroups": age_groups,
         "ageGroupsMap": age_groups_map,

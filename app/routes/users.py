@@ -4,6 +4,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from app.db import get_db, utc_now_iso, write_transaction
 from app.routes.auth import require_super_admin
+from app.security import get_user_lockout_map, unlock_user_account
 from app.services.audit import log_audit
 from app.services.users import (
     VALID_ROLES,
@@ -24,7 +25,8 @@ def list_users():
     rows = db.execute(
         "SELECT * FROM users ORDER BY CASE role WHEN 'super_admin' THEN 0 ELSE 1 END, username ASC"
     ).fetchall()
-    return jsonify({"users": [serialize_user(r) for r in rows]})
+    lockouts = get_user_lockout_map(db)
+    return jsonify({"users": [serialize_user(r, lockouts.get(r["username"].lower())) for r in rows]})
 
 
 @users_bp.route("/api/users", methods=["POST"])
@@ -150,6 +152,11 @@ def update_user(user_id: int):
             if "mustChangePassword" not in body:
                 must_change = 1
 
+        unlocked = False
+        if body.get("unlock"):
+            unlock_res = unlock_user_account(db, existing["username"], in_transaction=True)
+            unlocked = bool(unlock_res["clearedUserBucket"] or unlock_res["clearedIpBucket"])
+
         db.execute(
             """
             UPDATE users
@@ -168,8 +175,43 @@ def update_user(user_id: int):
                 "role": role,
                 "isActive": bool(is_active),
                 "passwordReset": password_reset,
+                "mustChangePassword": bool(must_change),
+                "unlocked": unlocked,
             },
         )
         updated = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        lockouts = get_user_lockout_map(db)
 
-    return jsonify({"ok": True, "user": serialize_user(updated)})
+    return jsonify({"ok": True, "user": serialize_user(updated, lockouts.get(updated["username"].lower()))})
+
+
+@users_bp.route("/api/users/<int:user_id>/unlock", methods=["POST"])
+@require_super_admin
+def unlock_user(user_id: int):
+    db = get_db()
+    with write_transaction(db):
+        existing = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": f"User #{user_id} not found"}), 404
+
+        unlock_res = unlock_user_account(db, existing["username"], in_transaction=True)
+        log_audit(
+            db,
+            action="user_unlocked",
+            target_type="user",
+            target_id=str(user_id),
+            details={
+                "username": existing["username"],
+                "clearedUserBucket": unlock_res["clearedUserBucket"],
+                "clearedIpBucket": unlock_res["clearedIpBucket"],
+            },
+        )
+        lockouts = get_user_lockout_map(db)
+
+    return jsonify(
+        {
+            "ok": True,
+            "unlocked": True,
+            "user": serialize_user(existing, lockouts.get(existing["username"].lower())),
+        }
+    )

@@ -11,6 +11,10 @@ from openpyxl.styles import Font, PatternFill
 
 from app.services.schedule import (
     VALID_DAYS,
+    compute_default_end_date,
+    date_ranges_overlap,
+    get_church_today,
+    is_class_archived,
     natural_sort_key,
     normalize_date,
     normalize_day,
@@ -53,6 +57,15 @@ HEADER_ALIASES = {
     "teachers": "leader",
     "cancelled": "cancelled",
     "canceled": "cancelled",
+    "startdate": "start_date",
+    "begindate": "start_date",
+    "classstartdate": "start_date",
+    "enddate": "end_date",
+    "stopdate": "end_date",
+    "classenddate": "end_date",
+    "continuous": "continuous",
+    "ongoing": "continuous",
+    "archived": "archived",
     "date": "date",
     "topic": "topic",
     "note": "note",
@@ -70,6 +83,10 @@ FIELD_LABELS = {
     "title": "ClassTitle",
     "leader": "Leader",
     "cancelled": "Cancelled",
+    "start_date": "StartDate",
+    "end_date": "EndDate",
+    "continuous": "Continuous",
+    "archived": "Archived",
     "date": "Date",
     "topic": "Topic",
     "note": "Note",
@@ -128,6 +145,21 @@ def _parse_cancelled(val) -> tuple[bool, bool]:
     if text == "":
         return False, True
     if text in ("yes", "y", "true", "1", "cancelled", "canceled"):
+        return True, True
+    if text in ("no", "n", "false", "0"):
+        return False, True
+    return False, False
+
+
+def _parse_flag(val, extra_true: tuple[str, ...] = ()) -> tuple[bool, bool]:
+    if val is None:
+        return False, True
+    if isinstance(val, bool):
+        return val, True
+    text = str(val).strip().lower()
+    if text == "":
+        return False, True
+    if text in ("yes", "y", "true", "1") or text in extra_true:
         return True, True
     if text in ("no", "n", "false", "0"):
         return False, True
@@ -268,7 +300,7 @@ def parse_and_validate_upload(
     valid_age_labels = [r["label"] for r in age_rows]
     age_info_map = {r["id"]: dict(r) for r in age_rows}
 
-    today_str = datetime.now(ZoneInfo(church_tz)).strftime("%Y-%m-%d")
+    today_str = get_church_today(conn, default_tz=church_tz)
 
     parsed_rooms = {}
     room_name_conflicts_reported = set()
@@ -393,8 +425,86 @@ def parse_and_validate_upload(
                     }
                 )
 
+        raw_start_date_cell = cell(vals, "start_date")
+        if raw_start_date_cell is None or str(raw_start_date_cell).strip() == "":
+            start_date_val = today_str
+        else:
+            start_date_val = _parse_cell_date(raw_start_date_cell)
+            if not start_date_val:
+                errors.append(
+                    {
+                        "row": row_num,
+                        "column": "StartDate",
+                        "message": f"Invalid StartDate '{raw_start_date_cell}' (expected YYYY-MM-DD or MM/DD/YYYY).",
+                    }
+                )
+                row_has_error = True
+
+        continuous_flag, continuous_ok = _parse_flag(cell(vals, "continuous"), extra_true=("continuous", "ongoing"))
+        if not continuous_ok:
+            errors.append(
+                {
+                    "row": row_num,
+                    "column": "Continuous",
+                    "message": f"Invalid Continuous value '{cell(vals, 'continuous')}' (use YES or NO).",
+                }
+            )
+            row_has_error = True
+
+        archived_flag, archived_ok = _parse_flag(cell(vals, "archived"), extra_true=("archived",))
+        if not archived_ok:
+            errors.append(
+                {
+                    "row": row_num,
+                    "column": "Archived",
+                    "message": f"Invalid Archived value '{cell(vals, 'archived')}' (use YES or NO).",
+                }
+            )
+            row_has_error = True
+
+        raw_end_date_cell = cell(vals, "end_date")
+        raw_end_text = str(raw_end_date_cell).strip().lower() if raw_end_date_cell is not None else ""
+        if continuous_flag or raw_end_text in ("continuous", "ongoing", "none", "n/a"):
+            end_date_val = None
+            is_continuous = True
+        elif raw_end_date_cell is None or raw_end_text == "":
+            end_date_val = compute_default_end_date(start_date_val, day) if (start_date_val and day) else None
+            is_continuous = False
+        else:
+            end_date_val = _parse_cell_date(raw_end_date_cell)
+            is_continuous = False
+            if not end_date_val:
+                errors.append(
+                    {
+                        "row": row_num,
+                        "column": "EndDate",
+                        "message": f"Invalid EndDate '{raw_end_date_cell}' (expected YYYY-MM-DD, MM/DD/YYYY, or Continuous).",
+                    }
+                )
+                row_has_error = True
+
+        if not archived_flag and start_date_val and end_date_val and end_date_val < start_date_val:
+            errors.append(
+                {
+                    "row": row_num,
+                    "column": "EndDate",
+                    "message": f"EndDate ({end_date_val}) cannot be earlier than StartDate ({start_date_val}).",
+                }
+            )
+            row_has_error = True
+
         if row_has_error:
             continue
+
+        effective_archived = is_class_archived(archived_flag, end_date_val, today_str)
+        if effective_archived:
+            warnings.append(
+                {
+                    "row": row_num,
+                    "column": "EndDate",
+                    "message": f"Class '{title}' has ended ({end_date_val or 'archived'}) and will be imported as archived.",
+                }
+            )
 
         if not leader:
             warnings.append(
@@ -434,6 +544,11 @@ def parse_and_validate_upload(
                 "badgeText": ag_meta["badge_text"],
                 "day": day,
                 "date": date_val,
+                "startDate": start_date_val,
+                "endDate": end_date_val,
+                "isContinuous": is_continuous and not effective_archived,
+                "archived": archived_flag,
+                "isArchived": effective_archived,
                 "start": start_time,
                 "end": end_time,
                 "title": title,
@@ -449,17 +564,21 @@ def parse_and_validate_upload(
     # Detect overlapping active classes within the uploaded spreadsheet
     by_slot = {}
     for cls in parsed_classes:
-        if cls["cancelled"]:
+        if cls["cancelled"] or cls["isArchived"]:
             continue
         key = (cls["roomId"], cls["day"], cls["date"])
         by_slot.setdefault(key, []).append(cls)
 
     for (rid, day_name, _dt), slot_classes in by_slot.items():
         slot_classes.sort(key=lambda c: (c["start"], c["end"]))
-        for i in range(len(slot_classes) - 1):
+        for i in range(len(slot_classes)):
             a = slot_classes[i]
-            b = slot_classes[i + 1]
-            if a["end"] > b["start"]:
+            for j in range(i + 1, len(slot_classes)):
+                b = slot_classes[j]
+                if b["start"] >= a["end"]:
+                    break
+                if not date_ranges_overlap(a["startDate"], a["endDate"], b["startDate"], b["endDate"]):
+                    continue
                 warnings.append(
                     {
                         "row": b["rowNum"],
@@ -582,10 +701,13 @@ def _autofit_columns(ws):
         ws.column_dimensions[col_letter].width = max_len + 3
 
 
-def build_template_xlsx(conn: sqlite3.Connection) -> bytes:
+def build_template_xlsx(conn: sqlite3.Connection, church_tz: str = "America/Chicago") -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Schedule"
+
+    today_str = get_church_today(conn, default_tz=church_tz)
+    sun_end = compute_default_end_date(today_str, "Sunday")
 
     headers = [
         "Room",
@@ -597,6 +719,8 @@ def build_template_xlsx(conn: sqlite3.Connection) -> bytes:
         "ClassTitle",
         "Leader",
         "Cancelled",
+        "StartDate",
+        "EndDate",
         "Topic",
         "Note",
     ]
@@ -604,12 +728,12 @@ def build_template_xlsx(conn: sqlite3.Connection) -> bytes:
     _style_header_row(ws)
 
     sample_rows = [
-        ["WC 101", "WC 101 (Cafe)", "Seniors", "Sunday", "08:00", "09:15", "Senior Adults 7", "Dan Griffin", "NO", "", ""],
-        ["WC 101", "WC 101 (Cafe)", "Adults", "Sunday", "09:30", "10:45", "Empty Nesters 5", "Greg Guthrie & Arlan Suderman", "NO", "", ""],
-        ["WC 101", "WC 101 (Cafe)", "Seniors", "Sunday", "11:00", "12:15", "Senior Adults 4", "Carlos Brewer & Scott Willis", "NO", "", ""],
-        ["Foundry", "The Foundry", "Teen", "Sunday", "09:30", "10:45", "Middle School Life Groups", "Brian Griffin", "NO", "", ""],
-        ["250", "Room 250", "College", "Sunday", "09:30", "10:45", "College Life", "Kevin and Wendy Bost", "NO", "", ""],
-        ["Kids", "Kids Wing (6 wks - 5th Grade)", "Kids", "Sunday", "09:30", "10:45", "Kids Life Groups", "Sam Sievers", "NO", "", "Check in at Welcome Desk"],
+        ["WC 101", "WC 101 (Cafe)", "Seniors", "Sunday", "08:00", "09:15", "Senior Adults 7", "Dan Griffin", "NO", today_str, sun_end, "", ""],
+        ["WC 101", "WC 101 (Cafe)", "Adults", "Sunday", "09:30", "10:45", "Empty Nesters 5", "Greg Guthrie & Arlan Suderman", "NO", today_str, sun_end, "", ""],
+        ["WC 101", "WC 101 (Cafe)", "Seniors", "Sunday", "11:00", "12:15", "Senior Adults 4", "Carlos Brewer & Scott Willis", "NO", today_str, sun_end, "", ""],
+        ["Foundry", "The Foundry", "Teen", "Sunday", "09:30", "10:45", "Middle School Life Groups", "Brian Griffin", "NO", today_str, "Continuous", "", ""],
+        ["250", "Room 250", "College", "Sunday", "09:30", "10:45", "College Life", "Kevin and Wendy Bost", "NO", today_str, sun_end, "", ""],
+        ["Kids", "Kids Wing (6 wks - 5th Grade)", "Kids", "Sunday", "09:30", "10:45", "Kids Life Groups", "Sam Sievers", "NO", today_str, "Continuous", "", "Check in at Welcome Desk"],
     ]
     for row in sample_rows:
         ws.append([sanitize_excel_cell(v) for v in row])
@@ -634,7 +758,7 @@ def build_template_xlsx(conn: sqlite3.Connection) -> bytes:
     return buf.getvalue()
 
 
-def build_export_xlsx(conn: sqlite3.Connection) -> bytes:
+def build_export_xlsx(conn: sqlite3.Connection, church_tz: str = "America/Chicago") -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Schedule"
@@ -649,12 +773,15 @@ def build_export_xlsx(conn: sqlite3.Connection) -> bytes:
         "ClassTitle",
         "Leader",
         "Cancelled",
+        "StartDate",
+        "EndDate",
         "Topic",
         "Date",
     ]
     ws.append(headers)
     _style_header_row(ws)
 
+    today_str = get_church_today(conn, default_tz=church_tz)
     rooms = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM rooms").fetchall()}
     age_groups = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM age_groups").fetchall()}
     day_order = {d: i for i, d in enumerate(VALID_DAYS)}
@@ -670,7 +797,15 @@ def build_export_xlsx(conn: sqlite3.Connection) -> bytes:
         ),
     )
 
+    active_classes = []
+    archived_classes = []
     for c in sorted_classes:
+        if is_class_archived(c["archived"], c["end_date"], today_str):
+            archived_classes.append(c)
+        else:
+            active_classes.append(c)
+
+    for c in active_classes:
         room = rooms.get(c["room_id"])
         ag = age_groups.get(c["age_group_id"])
         row = [
@@ -683,11 +818,55 @@ def build_export_xlsx(conn: sqlite3.Connection) -> bytes:
             c["title"],
             c["leader"] or "",
             "YES" if c["cancelled"] else "NO",
+            c["start_date"] or "",
+            c["end_date"] or "Continuous",
             c["topic"] or "",
             c["date"] or "",
         ]
         ws.append([sanitize_excel_cell(v) for v in row])
     _autofit_columns(ws)
+
+    # Archived Classes tab (preserves archived & ended classes without cluttering re-imports)
+    aws = wb.create_sheet("Archived Classes")
+    aws.append(
+        [
+            "Room",
+            "RoomName",
+            "AgeGroup",
+            "Day",
+            "StartTime",
+            "EndTime",
+            "ClassTitle",
+            "Leader",
+            "StartDate",
+            "EndDate",
+            "Status",
+        ]
+    )
+    _style_header_row(aws)
+    for c in archived_classes:
+        room = rooms.get(c["room_id"])
+        ag = age_groups.get(c["age_group_id"])
+        status_label = "Archived" if c["archived"] else "Ended"
+        aws.append(
+            [
+                sanitize_excel_cell(v)
+                for v in [
+                    c["room_id"] or "",
+                    room["name"] if room else "Unassigned",
+                    ag["label"] if ag else c["age_group_id"],
+                    c["day"],
+                    c["start_time"],
+                    c["end_time"],
+                    c["title"],
+                    c["leader"] or "",
+                    c["start_date"] or "",
+                    c["end_date"] or "",
+                    status_label,
+                ]
+            ]
+        )
+    _autofit_columns(aws)
 
     # Rooms tab (includes empty rooms, door notices, and manual color overrides)
     rws = wb.create_sheet("Rooms")

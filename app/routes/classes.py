@@ -1,11 +1,14 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
 from app.db import bump_state_version, get_db, utc_now_iso, write_transaction
 from app.routes.auth import require_admin
 from app.services.audit import log_audit
 from app.services.schedule import (
     VALID_DAYS,
+    compute_default_end_date,
     find_overlapping_class,
+    get_church_today,
+    is_class_archived,
     natural_sort_key,
     normalize_date,
     normalize_day,
@@ -25,6 +28,7 @@ def list_classes():
     day_filter = request.args.get("day")
     age_filter = request.args.get("ageGroup")
     unassigned = request.args.get("unassigned")
+    status_filter = (request.args.get("status") or "all").strip().lower()
 
     clauses = []
     params = []
@@ -46,10 +50,17 @@ def list_classes():
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
 
+    today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
     day_order = {d: i for i, d in enumerate(VALID_DAYS)}
     rows = db.execute(sql, params).fetchall()
+    serialized = [serialize_class(r, today_str=today_str) for r in rows]
+    if status_filter == "active":
+        serialized = [c for c in serialized if not c["isArchived"]]
+    elif status_filter == "archived":
+        serialized = [c for c in serialized if c["isArchived"]]
+
     classes = sorted(
-        (serialize_class(r) for r in rows),
+        serialized,
         key=lambda c: (
             natural_sort_key(c["roomId"] or "zzzz"),
             day_order.get(c["day"], 99),
@@ -91,6 +102,33 @@ def create_class():
     if raw_date and not date_val:
         return jsonify({"error": f"Invalid date format (expected YYYY-MM-DD): {raw_date!r}"}), 400
 
+    today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
+    raw_start_date = body.get("startDate")
+    if raw_start_date is None or str(raw_start_date).strip() == "":
+        start_date = today_str
+    else:
+        start_date = normalize_date(raw_start_date)
+        if not start_date:
+            return jsonify({"error": f"Invalid startDate format (expected YYYY-MM-DD): {raw_start_date!r}"}), 400
+
+    is_continuous = bool(body.get("isContinuous", False))
+    raw_end_date = body.get("endDate")
+    if is_continuous:
+        end_date = None
+    elif raw_end_date is None or str(raw_end_date).strip() == "":
+        end_date = compute_default_end_date(start_date, day)
+    elif str(raw_end_date).strip().lower() in ("continuous", "ongoing", "none", "n/a"):
+        end_date = None
+        is_continuous = True
+    else:
+        end_date = normalize_date(raw_end_date)
+        if not end_date:
+            return jsonify({"error": f"Invalid endDate format (expected YYYY-MM-DD): {raw_end_date!r}"}), 400
+
+    archived = 1 if body.get("archived") else 0
+    if not archived and start_date and end_date and end_date < start_date:
+        return jsonify({"error": "End date cannot be earlier than start date"}), 400
+
     title = str(body.get("title") or "").strip()[:140]
     if not title:
         return jsonify({"error": "Class title is required"}), 400
@@ -107,8 +145,19 @@ def create_class():
             if not room_exists:
                 return jsonify({"error": f"Room '{room_id}' does not exist"}), 400
 
-        if not cancelled and not force_overlap:
-            conflict = find_overlapping_class(db, room_id, day, start, end, date=date_val)
+        effective_archived = is_class_archived(archived, end_date, today_str)
+        if not cancelled and not effective_archived and not force_overlap:
+            conflict = find_overlapping_class(
+                db,
+                room_id,
+                day,
+                start,
+                end,
+                date=date_val,
+                start_date=start_date,
+                end_date=end_date,
+                today_str=today_str,
+            )
             if conflict:
                 return (
                     jsonify(
@@ -127,10 +176,25 @@ def create_class():
         cur = db.execute(
             """
             INSERT INTO classes
-                (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin', 1, ?)
+                (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin', 1, ?)
             """,
-            (age_group_id, room_id, day, date_val, start, end, title, topic, leader, cancelled, now),
+            (
+                age_group_id,
+                room_id,
+                day,
+                date_val,
+                start_date,
+                end_date,
+                archived,
+                start,
+                end,
+                title,
+                topic,
+                leader,
+                cancelled,
+                now,
+            ),
         )
         class_id = cur.lastrowid
         state_version = bump_state_version(db)
@@ -139,11 +203,18 @@ def create_class():
             action="class_created",
             target_type="class",
             target_id=str(class_id),
-            details={"roomId": room_id, "ageGroupId": age_group_id, "title": title, "day": day},
+            details={
+                "roomId": room_id,
+                "ageGroupId": age_group_id,
+                "title": title,
+                "day": day,
+                "startDate": start_date,
+                "endDate": end_date,
+            },
         )
         row = db.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
 
-    return jsonify({"ok": True, "class": serialize_class(row), "stateVersion": state_version}), 201
+    return jsonify({"ok": True, "class": serialize_class(row, today_str=today_str), "stateVersion": state_version}), 201
 
 
 @classes_bp.route("/api/classes/<int:class_id>", methods=["PATCH"])
@@ -159,6 +230,7 @@ def update_class(class_id: int):
         if not existing:
             return jsonify({"error": f"Class #{class_id} not found"}), 404
 
+        today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
         expected_version = body.get("version")
         if expected_version is not None and int(expected_version) != existing["version"]:
             return (
@@ -166,7 +238,7 @@ def update_class(class_id: int):
                     {
                         "error": "Class was modified by another session. Refreshing latest data.",
                         "code": "VERSION_CONFLICT",
-                        "current": serialize_class(existing),
+                        "current": serialize_class(existing, today_str=today_str),
                     }
                 ),
                 409,
@@ -207,6 +279,40 @@ def update_class(class_id: int):
                 if not date_val:
                     return jsonify({"error": f"Invalid date: {raw_date!r}"}), 400
 
+        start_date = existing["start_date"]
+        if "startDate" in body:
+            raw_sd = body["startDate"]
+            if raw_sd is None or str(raw_sd).strip() == "":
+                start_date = None
+            else:
+                start_date = normalize_date(raw_sd)
+                if not start_date:
+                    return jsonify({"error": f"Invalid startDate: {raw_sd!r}"}), 400
+
+        end_date = existing["end_date"]
+        if "isContinuous" in body and body["isContinuous"]:
+            end_date = None
+        elif "endDate" in body:
+            raw_ed = body["endDate"]
+            if raw_ed is None or str(raw_ed).strip() == "" or str(raw_ed).strip().lower() in ("continuous", "ongoing", "none", "n/a"):
+                if "isContinuous" in body and body["isContinuous"] is False:
+                    end_date = compute_default_end_date(start_date or today_str, day)
+                else:
+                    end_date = None
+            else:
+                end_date = normalize_date(raw_ed)
+                if not end_date:
+                    return jsonify({"error": f"Invalid endDate: {raw_ed!r}"}), 400
+        elif "isContinuous" in body and body["isContinuous"] is False and end_date is None:
+            end_date = compute_default_end_date(start_date or today_str, day)
+
+        archived = existing["archived"]
+        if "archived" in body:
+            archived = 1 if body["archived"] else 0
+
+        if not archived and start_date and end_date and end_date < start_date:
+            return jsonify({"error": "End date cannot be earlier than start date"}), 400
+
         start = existing["start_time"]
         if "start" in body:
             start = normalize_time(body["start"])
@@ -245,13 +351,26 @@ def update_class(class_id: int):
             room_id != existing["room_id"]
             or day != existing["day"]
             or date_val != existing["date"]
+            or start_date != existing["start_date"]
+            or end_date != existing["end_date"]
             or start != existing["start_time"]
             or end != existing["end_time"]
             or (existing["cancelled"] == 1 and cancelled == 0)
+            or (existing["archived"] == 1 and archived == 0)
         )
-        if not cancelled and schedule_changed and not force_overlap:
+        effective_archived = is_class_archived(archived, end_date, today_str)
+        if not cancelled and not effective_archived and schedule_changed and not force_overlap:
             conflict = find_overlapping_class(
-                db, room_id, day, start, end, date=date_val, exclude_class_id=class_id
+                db,
+                room_id,
+                day,
+                start,
+                end,
+                date=date_val,
+                exclude_class_id=class_id,
+                start_date=start_date,
+                end_date=end_date,
+                today_str=today_str,
             )
             if conflict:
                 return (
@@ -274,6 +393,7 @@ def update_class(class_id: int):
             """
             UPDATE classes
             SET age_group_id = ?, room_id = ?, day = ?, date = ?,
+                start_date = ?, end_date = ?, archived = ?,
                 start_time = ?, end_time = ?, title = ?, topic = ?, leader = ?,
                 cancelled = ?, source = 'admin', version = ?, updated_at = ?
             WHERE id = ?
@@ -283,6 +403,9 @@ def update_class(class_id: int):
                 room_id,
                 day,
                 date_val,
+                start_date,
+                end_date,
+                archived,
                 start,
                 end,
                 title,
@@ -300,11 +423,168 @@ def update_class(class_id: int):
             action="class_updated",
             target_type="class",
             target_id=str(class_id),
-            details={"title": title, "fields": sorted(k for k in body.keys() if k != "version"), "cancelled": bool(cancelled)},
+            details={
+                "title": title,
+                "fields": sorted(k for k in body.keys() if k != "version"),
+                "cancelled": bool(cancelled),
+                "archived": bool(archived),
+            },
         )
         updated = db.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
 
-    return jsonify({"ok": True, "class": serialize_class(updated), "stateVersion": state_version})
+    return jsonify({"ok": True, "class": serialize_class(updated, today_str=today_str), "stateVersion": state_version})
+
+
+@classes_bp.route("/api/classes/<int:class_id>/archive", methods=["POST"])
+@require_admin
+def archive_class(class_id: int):
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+
+    db = get_db()
+    today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
+    raw_end_date = body.get("endDate")
+    if raw_end_date is None or str(raw_end_date).strip() == "":
+        end_date = today_str
+    else:
+        end_date = normalize_date(raw_end_date)
+        if not end_date:
+            return jsonify({"error": f"Invalid endDate format (expected YYYY-MM-DD): {raw_end_date!r}"}), 400
+
+    now = utc_now_iso()
+    with write_transaction(db):
+        existing = db.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": f"Class #{class_id} not found"}), 404
+
+        expected_version = body.get("version")
+        if expected_version is not None and int(expected_version) != existing["version"]:
+            return (
+                jsonify(
+                    {
+                        "error": "Class was modified by another session. Refreshing latest data.",
+                        "code": "VERSION_CONFLICT",
+                        "current": serialize_class(existing, today_str=today_str),
+                    }
+                ),
+                409,
+            )
+
+        db.execute(
+            """
+            UPDATE classes
+            SET archived = 1, end_date = ?, source = 'admin', version = version + 1, updated_at = ?
+            WHERE id = ?
+            """,
+            (end_date, now, class_id),
+        )
+        state_version = bump_state_version(db)
+        log_audit(
+            db,
+            action="class_archived",
+            target_type="class",
+            target_id=str(class_id),
+            details={"title": existing["title"], "endDate": end_date},
+        )
+        updated = db.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
+
+    return jsonify({"ok": True, "class": serialize_class(updated, today_str=today_str), "stateVersion": state_version})
+
+
+@classes_bp.route("/api/classes/<int:class_id>/unarchive", methods=["POST"])
+@require_admin
+def unarchive_class(class_id: int):
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+
+    db = get_db()
+    today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
+    now = utc_now_iso()
+    with write_transaction(db):
+        existing = db.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": f"Class #{class_id} not found"}), 404
+
+        expected_version = body.get("version")
+        if expected_version is not None and int(expected_version) != existing["version"]:
+            return (
+                jsonify(
+                    {
+                        "error": "Class was modified by another session. Refreshing latest data.",
+                        "code": "VERSION_CONFLICT",
+                        "current": serialize_class(existing, today_str=today_str),
+                    }
+                ),
+                409,
+            )
+
+        is_continuous = bool(body.get("isContinuous", False))
+        raw_end_date = body.get("endDate")
+        if is_continuous:
+            end_date = None
+        elif raw_end_date is not None and str(raw_end_date).strip() != "":
+            end_date = normalize_date(raw_end_date)
+            if not end_date:
+                return jsonify({"error": f"Invalid endDate format (expected YYYY-MM-DD): {raw_end_date!r}"}), 400
+        elif existing["end_date"] and existing["end_date"] < today_str:
+            end_date = compute_default_end_date(today_str, existing["day"])
+        else:
+            end_date = existing["end_date"]
+
+        start_date = existing["start_date"]
+        if start_date and end_date and end_date < start_date:
+            return jsonify({"error": "End date cannot be earlier than start date"}), 400
+
+        force_overlap = bool(body.get("forceOverlap", False))
+        if not existing["cancelled"] and not force_overlap:
+            conflict = find_overlapping_class(
+                db,
+                existing["room_id"],
+                existing["day"],
+                existing["start_time"],
+                existing["end_time"],
+                date=existing["date"],
+                exclude_class_id=class_id,
+                start_date=start_date,
+                end_date=end_date,
+                today_str=today_str,
+            )
+            if conflict:
+                return (
+                    jsonify(
+                        {
+                            "error": (
+                                f"Cannot restore: overlaps '{conflict['title']}' "
+                                f"({conflict['start_time']}–{conflict['end_time']}) in Room {existing['room_id']}."
+                            ),
+                            "code": "SCHEDULE_OVERLAP",
+                            "conflict": conflict,
+                        }
+                    ),
+                    409,
+                )
+
+        db.execute(
+            """
+            UPDATE classes
+            SET archived = 0, end_date = ?, source = 'admin', version = version + 1, updated_at = ?
+            WHERE id = ?
+            """,
+            (end_date, now, class_id),
+        )
+        state_version = bump_state_version(db)
+        log_audit(
+            db,
+            action="class_unarchived",
+            target_type="class",
+            target_id=str(class_id),
+            details={"title": existing["title"], "endDate": end_date},
+        )
+        updated = db.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
+
+    return jsonify({"ok": True, "class": serialize_class(updated, today_str=today_str), "stateVersion": state_version})
 
 
 @classes_bp.route("/api/classes/<int:class_id>", methods=["DELETE"])
@@ -344,6 +624,7 @@ def swap_or_move_class():
     target_room_id = str(target_room_id).strip() if (target_room_id is not None and str(target_room_id).strip() != "") else None
 
     db = get_db()
+    today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
     now = utc_now_iso()
     try:
         with write_transaction(db):
@@ -365,17 +646,33 @@ def swap_or_move_class():
                 # Temporarily unassign both inside the transaction to validate clean overlaps against other classes
                 db.execute("UPDATE classes SET room_id = NULL WHERE id IN (?, ?)", (cls_a["id"], cls_b["id"]))
 
-                if not cls_a["cancelled"]:
+                if not cls_a["cancelled"] and not is_class_archived(cls_a["archived"], cls_a["end_date"], today_str):
                     c1 = find_overlapping_class(
-                        db, room_b, cls_a["day"], cls_a["start_time"], cls_a["end_time"], date=cls_a["date"]
+                        db,
+                        room_b,
+                        cls_a["day"],
+                        cls_a["start_time"],
+                        cls_a["end_time"],
+                        date=cls_a["date"],
+                        start_date=cls_a["start_date"],
+                        end_date=cls_a["end_date"],
+                        today_str=today_str,
                     )
                     if c1:
                         raise ValueError(
                             f"Cannot swap: '{cls_a['title']}' overlaps '{c1['title']}' ({c1['start_time']}–{c1['end_time']}) in Room {room_b}."
                         )
-                if not cls_b["cancelled"]:
+                if not cls_b["cancelled"] and not is_class_archived(cls_b["archived"], cls_b["end_date"], today_str):
                     c2 = find_overlapping_class(
-                        db, room_a, cls_b["day"], cls_b["start_time"], cls_b["end_time"], date=cls_b["date"]
+                        db,
+                        room_a,
+                        cls_b["day"],
+                        cls_b["start_time"],
+                        cls_b["end_time"],
+                        date=cls_b["date"],
+                        start_date=cls_b["start_date"],
+                        end_date=cls_b["end_date"],
+                        today_str=today_str,
                     )
                     if c2:
                         raise ValueError(
@@ -407,7 +704,10 @@ def swap_or_move_class():
                     {
                         "ok": True,
                         "mode": "swap",
-                        "classes": [serialize_class(updated_a), serialize_class(updated_b)],
+                        "classes": [
+                            serialize_class(updated_a, today_str=today_str),
+                            serialize_class(updated_b, today_str=today_str),
+                        ],
                         "stateVersion": state_version,
                     }
                 )
@@ -416,7 +716,7 @@ def swap_or_move_class():
             if target_room_id is not None:
                 if not db.execute("SELECT 1 FROM rooms WHERE id = ?", (target_room_id,)).fetchone():
                     return jsonify({"error": f"Room '{target_room_id}' does not exist"}), 404
-                if not cls_a["cancelled"]:
+                if not cls_a["cancelled"] and not is_class_archived(cls_a["archived"], cls_a["end_date"], today_str):
                     conflict = find_overlapping_class(
                         db,
                         target_room_id,
@@ -425,6 +725,9 @@ def swap_or_move_class():
                         cls_a["end_time"],
                         date=cls_a["date"],
                         exclude_class_id=cls_a["id"],
+                        start_date=cls_a["start_date"],
+                        end_date=cls_a["end_date"],
+                        today_str=today_str,
                     )
                     if conflict:
                         return (
@@ -460,7 +763,7 @@ def swap_or_move_class():
                 {
                     "ok": True,
                     "mode": "move",
-                    "class": serialize_class(updated),
+                    "class": serialize_class(updated, today_str=today_str),
                     "stateVersion": state_version,
                 }
             )

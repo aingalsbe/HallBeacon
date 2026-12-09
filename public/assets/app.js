@@ -349,7 +349,85 @@ function hhmmToMinutes(hhmm) {
   return (h || 0) * 60 + (m || 0);
 }
 
+function getChurchTodayStr() {
+  const correctedNow = new Date(Date.now() + serverClockOffsetMs);
+  const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(correctedNow);
+    const y = (parts.find(p => p.type === 'year') || {}).value;
+    const m = (parts.find(p => p.type === 'month') || {}).value;
+    const d = (parts.find(p => p.type === 'day') || {}).value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch (err) {}
+  return `${correctedNow.getFullYear()}-${String(correctedNow.getMonth() + 1).padStart(2, '0')}-${String(correctedNow.getDate()).padStart(2, '0')}`;
+}
+
+function addMonthsDateStr(yyyyMmDd, months) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
+  if (!m) return yyyyMmDd;
+  const origYear = parseInt(m[1], 10);
+  const origMonth = parseInt(m[2], 10) - 1;
+  const origDay = parseInt(m[3], 10);
+  const totalMonths = origYear * 12 + origMonth + months;
+  const year = Math.floor(totalMonths / 12);
+  const month = totalMonths % 12;
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = Math.min(origDay, daysInMonth);
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function computeDefaultEndDate(startDateStr, classDay) {
+  const sixMoStr = addMonthsDateStr(startDateStr || getChurchTodayStr(), 6);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sixMoStr);
+  if (!m) return sixMoStr;
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  const targetDow = DAYS_OF_WEEK.indexOf(classDay);
+  const rawDow = dt.getUTCDay();
+  const offset = targetDow >= 0 ? (targetDow - rawDow + 7) % 7 : 0;
+  dt.setUTCDate(dt.getUTCDate() + offset);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function isClassArchived(item, todayStr = getChurchTodayStr()) {
+  if (!item) return false;
+  if (item.archived) return true;
+  if (item.endDate && todayStr && todayStr > item.endDate) return true;
+  return false;
+}
+
+function isClassVisibleOnDate(item, dateStr = getChurchTodayStr()) {
+  if (!item || isClassArchived(item, dateStr)) return false;
+  if (item.startDate && dateStr && dateStr < item.startDate) return false;
+  if (item.endDate && dateStr && dateStr > item.endDate) return false;
+  return true;
+}
+
+function dateRangesOverlap(startA, endA, startB, endB) {
+  if (startA && endB && startA > endB) return false;
+  if (startB && endA && startB > endA) return false;
+  return true;
+}
+
+function formatDateShort(yyyyMmDd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
+  if (!m) return yyyyMmDd || '—';
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  return dt.toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatClassDateRange(item) {
+  const startTxt = item.startDate ? formatDateShort(item.startDate) : null;
+  const endTxt = item.endDate ? formatDateShort(item.endDate) : 'Continuous';
+  return startTxt ? `${startTxt} – ${endTxt}` : endTxt;
+}
+
 function getActiveDayAndTime() {
+  const activeDate = getChurchTodayStr();
   if (useLiveClock) {
     const correctedNow = new Date(Date.now() + serverClockOffsetMs);
     const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
@@ -365,17 +443,19 @@ function getActiveDayAndTime() {
       let hour = (parts.find(p => p.type === 'hour') || {}).value || '00';
       if (hour === '24') hour = '00';
       const minute = (parts.find(p => p.type === 'minute') || {}).value || '00';
-      return { day: weekday, time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}` };
+      return { day: weekday, time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`, date: activeDate };
     } catch (err) {
       return {
         day: DAYS_OF_WEEK[correctedNow.getDay()],
-        time: `${String(correctedNow.getHours()).padStart(2, '0')}:${String(correctedNow.getMinutes()).padStart(2, '0')}`
+        time: `${String(correctedNow.getHours()).padStart(2, '0')}:${String(correctedNow.getMinutes()).padStart(2, '0')}`,
+        date: activeDate
       };
     }
   }
   return {
     day: document.getElementById('daySelect').value,
-    time: document.getElementById('timeSelect').value || '09:30'
+    time: document.getElementById('timeSelect').value || '09:30',
+    date: activeDate
   };
 }
 
@@ -435,14 +515,20 @@ function populateSelectors() {
 
   const daySelect = document.getElementById('daySelect');
   const prevDay = daySelect.value;
-  const days = [...new Set(scheduleList.map(s => s.day))];
+  const today = getChurchTodayStr();
+  const activeSchedule = scheduleList.filter(s => !isClassArchived(s, today));
+  const days = [...new Set(activeSchedule.map(s => s.day))];
   daySelect.replaceChildren();
   (days.length ? days : ['Sunday']).forEach(d => {
     daySelect.appendChild(el('option', { value: d, text: d }));
   });
   if (days.includes(prevDay)) daySelect.value = prevDay;
 
-  document.getElementById('datasetBadge').textContent = `${roomsList.length} rooms · ${scheduleList.length} classes`;
+  const archivedCount = scheduleList.length - activeSchedule.length;
+  document.getElementById('datasetBadge').textContent = archivedCount > 0
+    ? `${roomsList.length} rooms · ${activeSchedule.length} active (${archivedCount} archived)`
+    : `${roomsList.length} rooms · ${activeSchedule.length} classes`;
+  syncCreateClassDateDefaults(false);
 }
 
 function applyDisplayTheme() {
@@ -485,6 +571,14 @@ function applyDisplayTheme() {
     ? 'text-sm font-medium text-[#5B6270]'
     : 'text-sm font-medium text-slate-400';
 
+  const displayLogo = document.getElementById('displayLogo');
+  if (displayLogo) {
+    const desiredSrc = isLight ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+    if (displayLogo.getAttribute('src') !== desiredSrc) {
+      displayLogo.setAttribute('src', desiredSrc);
+    }
+  }
+
   const noteBanner = document.getElementById('roomNoteBanner');
   noteBanner.className = noteBanner.classList.contains('hidden')
     ? (isLight
@@ -501,6 +595,8 @@ function renderDisplay() {
   const showLogo = appSettings.showLogo !== false;
   const logoPlate = document.getElementById('headerLogoPlate');
   if (logoPlate) logoPlate.classList.toggle('hidden', !showLogo);
+  const displayLogo = document.getElementById('displayLogo');
+  if (displayLogo) displayLogo.classList.toggle('hidden', !showLogo);
 
   const ipadFrame = document.getElementById('ipadFrame');
   const unknownCard = document.getElementById('unknownRoomCard');
@@ -518,12 +614,12 @@ function renderDisplay() {
   ipadFrame.classList.remove('hidden');
 
   const roomId = document.getElementById('roomSelect').value;
-  const { day, time } = getActiveDayAndTime();
+  const { day, time, date: activeDate } = getActiveDayAndTime();
   const room = roomsMap[roomId];
   if (!room) return;
 
   const dayClasses = scheduleList
-    .filter(item => item.room === roomId && item.day === day)
+    .filter(item => item.room === roomId && item.day === day && isClassVisibleOnDate(item, activeDate))
     .sort((a, b) => a.start.localeCompare(b.start));
 
   const matchingNow = dayClasses.filter(c => time >= c.start && time < c.end);
@@ -660,8 +756,13 @@ function renderDisplay() {
 function renderScheduleTable() {
   const tbody = document.getElementById('scheduleTableBody');
   tbody.replaceChildren();
-  document.getElementById('tableCount').textContent = `${scheduleList.length} rows`;
-  scheduleList.forEach(item => {
+  const today = getChurchTodayStr();
+  const activeRows = scheduleList.filter(item => !isClassArchived(item, today));
+  const archivedCount = scheduleList.length - activeRows.length;
+  document.getElementById('tableCount').textContent = archivedCount > 0
+    ? `${activeRows.length} active (${archivedCount} archived)`
+    : `${activeRows.length} rows`;
+  activeRows.forEach(item => {
     const room = item.room ? (roomsMap[item.room] || { name: `Room ${item.room}` }) : { name: 'Unassigned' };
     const theme = getTheme(item.ageGroupId);
     const tr = el('tr', { className: 'hover:bg-slate-800/40' }, [
@@ -675,6 +776,7 @@ function renderScheduleTable() {
       ]),
       el('td', { className: 'px-4 py-3', text: item.day }),
       el('td', { className: 'px-4 py-3 whitespace-nowrap', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` }),
+      el('td', { className: 'px-4 py-3 whitespace-nowrap text-xs text-slate-400', text: formatClassDateRange(item) }),
       el('td', { className: 'px-4 py-3 font-medium text-slate-100', text: item.title }),
       el('td', { className: 'px-4 py-3', text: item.leader || '—' })
     ]);
@@ -703,6 +805,7 @@ function showAdminToast(msg, opts = {}) {
 }
 
 let activeAdminSubTab = 'rooms';
+let activeClassListTab = 'active';
 let ageGroupsWithUsage = [];
 let curatedPalette = [
   { name: 'Indigo', hex: '#4338ca' },
@@ -718,7 +821,56 @@ let curatedPalette = [
 ];
 let agPreviewLight = false;
 let activeSwapClassId = null;
+let activeArchiveClassId = null;
+let activeUnarchiveClassId = null;
+let activeResetUserId = null;
 let pendingDeleteAgeGroupId = null;
+let adminUsersCache = [];
+let createEndDateManuallyEdited = false;
+
+function syncCreateClassDateDefaults(force = false) {
+  const startEl = document.getElementById('newClassStartDate');
+  const endEl = document.getElementById('newClassEndDate');
+  const contEl = document.getElementById('newClassContinuous');
+  const dayEl = document.getElementById('newClassDay');
+  if (!startEl || !endEl || !contEl || !dayEl) return;
+
+  const today = getChurchTodayStr();
+  if (force || !startEl.value) {
+    startEl.value = today;
+  }
+  if (force) {
+    createEndDateManuallyEdited = false;
+    contEl.checked = false;
+  }
+  if (contEl.checked) {
+    endEl.value = '';
+    endEl.disabled = true;
+  } else {
+    endEl.disabled = false;
+    if (force || !createEndDateManuallyEdited || !endEl.value) {
+      endEl.value = computeDefaultEndDate(startEl.value || today, dayEl.value || 'Sunday');
+    }
+  }
+}
+
+function resetNoAutofillInputs(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-no-autofill]').forEach(inp => {
+    inp.value = '';
+    inp.setAttribute('readonly', 'readonly');
+  });
+}
+
+function setupNoAutofillGuards() {
+  document.querySelectorAll('[data-no-autofill]').forEach(inp => {
+    const unlockInput = () => {
+      if (inp.hasAttribute('readonly')) inp.removeAttribute('readonly');
+    };
+    inp.addEventListener('focus', unlockInput);
+    inp.addEventListener('pointerdown', unlockInput);
+  });
+}
 
 function hexToLuminance(hex) {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || '').trim());
@@ -764,8 +916,10 @@ function switchAdminSubTab(subTab) {
   }
 
   if (subTab === 'agegroups') fetchAgeGroupsDetailed();
+  if (subTab === 'classes') syncCreateClassDateDefaults(false);
   if (subTab === 'settings') {
     renderSettingsControls();
+    resetNoAutofillInputs(document.getElementById('createUserForm'));
     fetchAdminUsers();
     fetchAuditLog();
   }
@@ -966,6 +1120,7 @@ function renderAgeGroupsTable() {
 function openSwapModal(classId) {
   const item = scheduleList.find(c => c.id === classId);
   if (!item) return;
+  const today = getChurchTodayStr();
   activeSwapClassId = classId;
   document.getElementById('swapError').classList.add('hidden');
   document.getElementById('swapClassSummary').textContent =
@@ -976,7 +1131,7 @@ function openSwapModal(classId) {
   roomsList.forEach(r => {
     if (r.id === item.room) return;
     const busy = scheduleList.find(
-      c => c.id !== item.id && !c.cancelled && c.room === r.id && c.day === item.day && c.start < item.end && c.end > item.start
+      c => c.id !== item.id && !c.cancelled && !isClassArchived(c, today) && c.room === r.id && c.day === item.day && c.start < item.end && c.end > item.start && dateRangesOverlap(c.startDate, c.endDate, item.startDate, item.endDate)
     );
     const status = busy ? `Busy: ${busy.title}` : 'Free';
     roomSel.appendChild(el('option', { value: r.id, text: `${r.name} (${status})` }));
@@ -984,7 +1139,7 @@ function openSwapModal(classId) {
 
   const exSel = document.getElementById('swapExchangeClassSelect');
   exSel.replaceChildren();
-  scheduleList.filter(c => c.id !== item.id && c.room !== item.room).forEach(c => {
+  scheduleList.filter(c => c.id !== item.id && !isClassArchived(c, today) && c.room !== item.room).forEach(c => {
     exSel.appendChild(el('option', {
       value: String(c.id),
       text: `${c.room ? `Room ${c.room}` : 'Unassigned'} — ${c.title} (${c.day} ${formatTime12h(c.start)})`
@@ -995,6 +1150,62 @@ function openSwapModal(classId) {
   document.getElementById('swapTargetRoomWrap').classList.remove('hidden');
   document.getElementById('swapExchangeWrap').classList.add('hidden');
   document.getElementById('swapModal').classList.remove('hidden');
+}
+
+function openArchiveModal(classId) {
+  const item = scheduleList.find(c => c.id === classId);
+  if (!item) return;
+  activeArchiveClassId = classId;
+  document.getElementById('archiveClassError').classList.add('hidden');
+  document.getElementById('archiveClassSummary').textContent =
+    `${item.title} · ${item.room ? `Room ${item.room}` : 'Unassigned'} · ${item.day} ${formatTime12h(item.start)}–${formatTime12h(item.end)}`;
+  document.getElementById('archiveEndDateInput').value = getChurchTodayStr();
+  document.getElementById('archiveClassModal').classList.remove('hidden');
+}
+
+function openUnarchiveModal(classId) {
+  const item = scheduleList.find(c => c.id === classId);
+  if (!item) return;
+  activeUnarchiveClassId = classId;
+  const today = getChurchTodayStr();
+  document.getElementById('unarchiveClassError').classList.add('hidden');
+  document.getElementById('unarchiveClassSummary').textContent =
+    `${item.title} · ${item.room ? `Room ${item.room}` : 'Unassigned'} · ${item.day} ${formatTime12h(item.start)}–${formatTime12h(item.end)}`;
+  const contCheck = document.getElementById('unarchiveContinuousCheck');
+  const endInput = document.getElementById('unarchiveEndDateInput');
+  contCheck.checked = false;
+  endInput.disabled = false;
+  endInput.value = (item.endDate && item.endDate >= today)
+    ? item.endDate
+    : computeDefaultEndDate(today, item.day);
+  document.getElementById('unarchiveClassModal').classList.remove('hidden');
+}
+
+function openResetUserPwdModal(userId) {
+  const u = adminUsersCache.find(item => item.id === userId);
+  if (!u) return;
+  activeResetUserId = userId;
+  document.getElementById('resetUserPwdError').classList.add('hidden');
+  document.getElementById('resetUserPwdSummary').textContent = `${u.displayName} (@${u.username}) · ${u.role === 'super_admin' ? 'Super Admin' : 'Admin'}`;
+
+  const lockNotice = document.getElementById('resetUserLockoutNotice');
+  const unlockWrap = document.getElementById('resetUserUnlockWrap');
+  const unlockCheck = document.getElementById('resetUserUnlockCheck');
+  if (u.isLockedOut) {
+    const mins = Math.max(1, Math.ceil((u.retryAfterSeconds || 60) / 60));
+    lockNotice.textContent = `Account is currently locked out (${mins} min remaining after ${u.failedAttempts || 0} failed attempts).`;
+    lockNotice.classList.remove('hidden');
+    unlockWrap.classList.remove('hidden');
+    unlockCheck.checked = true;
+  } else {
+    lockNotice.classList.add('hidden');
+    unlockWrap.classList.add('hidden');
+    unlockCheck.checked = false;
+  }
+
+  document.getElementById('resetUserForceChangeCheck').checked = true;
+  resetNoAutofillInputs(document.getElementById('resetUserPwdForm'));
+  document.getElementById('resetUserPwdModal').classList.remove('hidden');
 }
 
 function openDeleteAgeModal(groupId, classCount, roomCount) {
@@ -1016,11 +1227,12 @@ function renderAdminPanel() {
   const grid = document.getElementById('adminRoomsGrid');
   grid.replaceChildren();
 
+  const today = getChurchTodayStr();
   roomsList.forEach(room => {
     const id = room.id;
     if (query && !id.toLowerCase().includes(query) && !room.name.toLowerCase().includes(query)) return;
     const displayTheme = getTheme(room.overrideAgeGroupId || room.defaultAgeGroupId);
-    const classCount = scheduleList.filter(c => c.room === id).length;
+    const classCount = scheduleList.filter(c => c.room === id && !isClassArchived(c, today)).length;
 
     const nameInput = el('input', {
       type: 'text',
@@ -1091,64 +1303,66 @@ function renderAdminPanel() {
     grid.appendChild(card);
   });
 
+  const activeCount = scheduleList.filter(c => !isClassArchived(c, today)).length;
+  const archivedCount = scheduleList.length - activeCount;
+  const activeTabBtn = document.getElementById('classViewActiveBtn');
+  const archivedTabBtn = document.getElementById('classViewArchivedBtn');
+  if (activeTabBtn && archivedTabBtn) {
+    activeTabBtn.textContent = `Active (${activeCount})`;
+    archivedTabBtn.textContent = `Archived (${archivedCount})`;
+    activeTabBtn.className = activeClassListTab === 'active'
+      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition'
+      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
+    archivedTabBtn.className = activeClassListTab === 'archived'
+      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-amber-600 text-white transition'
+      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
+  }
+
   const roomFilter = document.getElementById('adminRoomFilter').value;
   const ageFilterEl = document.getElementById('adminAgeFilter');
   const ageFilter = ageFilterEl ? ageFilterEl.value : 'ALL';
   const tbody = document.getElementById('adminClassesBody');
   tbody.replaceChildren();
-  scheduleList
-    .filter(item => {
-      if (roomFilter === 'UNASSIGNED' && item.room) return false;
-      if (roomFilter !== 'ALL' && roomFilter !== 'UNASSIGNED' && item.room !== roomFilter) return false;
-      if (ageFilter !== 'ALL' && item.ageGroupId !== ageFilter) return false;
-      return true;
-    })
-    .forEach(item => {
-      const roomSelectInline = el('select', {
-        'data-edit-room': String(item.id),
-        className: 'bg-slate-800/80 text-white text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
-      }, [
-        el('option', { value: '', text: 'Unassigned', selected: !item.room }),
-        ...roomsList.map(r => el('option', { value: r.id, text: r.id, selected: item.room === r.id }))
-      ]);
+  const visibleClasses = scheduleList.filter(item => {
+    const itemArchived = isClassArchived(item, today);
+    if (activeClassListTab === 'active' && itemArchived) return false;
+    if (activeClassListTab === 'archived' && !itemArchived) return false;
+    if (roomFilter === 'UNASSIGNED' && item.room) return false;
+    if (roomFilter !== 'ALL' && roomFilter !== 'UNASSIGNED' && item.room !== roomFilter) return false;
+    if (ageFilter !== 'ALL' && item.ageGroupId !== ageFilter) return false;
+    return true;
+  });
 
-      const classAgeSelect = el('select', {
-        'data-edit-age': String(item.id),
-        className: 'bg-slate-800/80 text-slate-100 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
-      }, ageGroups.map(ag => el('option', {
-        value: ag.id,
-        text: ag.label,
-        selected: item.ageGroupId === ag.id
-      })));
+  if (!visibleClasses.length) {
+    tbody.appendChild(el('tr', {}, [
+      el('td', {
+        colspan: '7',
+        className: 'px-4 py-6 text-center text-xs text-slate-500',
+        text: activeClassListTab === 'archived'
+          ? 'No archived classes match the current filter.'
+          : 'No active classes match the current filter.'
+      })
+    ]));
+    renderSettingsControls();
+    return;
+  }
 
-      const titleInput = el('input', {
-        type: 'text',
-        'data-edit-title': String(item.id),
-        value: item.title,
-        className: `w-full min-w-[150px] bg-slate-800/80 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${item.cancelled ? 'line-through text-rose-300' : 'text-white'}`
-      });
+  visibleClasses.forEach(item => {
+    const itemArchived = isClassArchived(item, today);
+    const isFuture = !itemArchived && item.startDate && item.startDate > today;
 
-      const leaderInput = el('input', {
-        type: 'text',
-        'data-edit-leader': String(item.id),
-        value: item.leader || '',
-        className: 'w-full min-w-[120px] bg-slate-800/80 text-slate-200 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
-      });
+    if (itemArchived) {
+      const theme = getTheme(item.ageGroupId);
+      const statusBadge = item.archived
+        ? el('span', { className: 'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300', text: 'Archived' })
+        : el('span', { className: 'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-700 text-slate-300', text: 'Ended' });
 
-      const swapBtn = el('button', {
+      const restoreBtn = el('button', {
         type: 'button',
-        'data-open-swap': String(item.id),
-        className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border border-slate-700 transition',
-        text: 'Swap'
+        'data-open-unarchive': String(item.id),
+        className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 transition',
+        text: 'Restore'
       });
-
-      const cancelBtn = el('button', {
-        type: 'button',
-        'data-toggle-cancel': String(item.id),
-        className: `px-2.5 py-1 rounded-lg text-xs font-semibold transition ${item.cancelled ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30' : 'bg-rose-600/20 text-rose-300 border border-rose-500/40 hover:bg-rose-600/30'}`,
-        text: item.cancelled ? 'Restore' : 'Cancel'
-      });
-
       const delBtn = el('button', {
         type: 'button',
         'data-delete-class': String(item.id),
@@ -1156,21 +1370,157 @@ function renderAdminPanel() {
         text: 'Del'
       });
 
-      const tr = el('tr', { className: item.cancelled ? 'bg-rose-950/20' : 'hover:bg-slate-800/40' }, [
-        el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [roomSelectInline]),
-        el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [classAgeSelect]),
-        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs' }, [
-          el('div', { className: 'font-medium text-slate-200', text: item.day }),
-          el('div', { className: 'text-slate-400', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` })
+      const tr = el('tr', { className: 'bg-slate-900/60 text-slate-400 hover:bg-slate-800/40' }, [
+        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs font-medium text-slate-300', text: item.room || 'Unassigned' }),
+        el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [
+          el('span', {
+            className: 'px-2 py-0.5 rounded-full text-xs font-semibold opacity-80',
+            style: { backgroundColor: theme.badgeBg, color: theme.badgeText },
+            text: theme.label
+          })
         ]),
-        el('td', { className: 'px-3 py-3' }, [titleInput]),
-        el('td', { className: 'px-3 py-3' }, [leaderInput]),
+        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs' }, [
+          el('div', { className: 'font-medium text-slate-300', text: item.day }),
+          el('div', { className: 'text-slate-500', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` })
+        ]),
+        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs space-y-1' }, [
+          el('div', { className: 'text-slate-300', text: formatClassDateRange(item) }),
+          el('div', {}, [statusBadge])
+        ]),
+        el('td', { className: 'px-3 py-3 font-medium text-slate-200', text: item.title }),
+        el('td', { className: 'px-3 py-3 text-slate-400', text: item.leader || '—' }),
         el('td', { className: 'px-3 py-3 text-right whitespace-nowrap' }, [
-          el('div', { className: 'inline-flex items-center gap-1' }, [swapBtn, cancelBtn, delBtn])
+          el('div', { className: 'inline-flex items-center gap-1' }, [restoreBtn, delBtn])
         ])
       ]);
       tbody.appendChild(tr);
+      return;
+    }
+
+    const roomSelectInline = el('select', {
+      'data-edit-room': String(item.id),
+      className: 'bg-slate-800/80 text-white text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    }, [
+      el('option', { value: '', text: 'Unassigned', selected: !item.room }),
+      ...roomsList.map(r => el('option', { value: r.id, text: r.id, selected: item.room === r.id }))
+    ]);
+
+    const classAgeSelect = el('select', {
+      'data-edit-age': String(item.id),
+      className: 'bg-slate-800/80 text-slate-100 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    }, ageGroups.map(ag => el('option', {
+      value: ag.id,
+      text: ag.label,
+      selected: item.ageGroupId === ag.id
+    })));
+
+    const isContinuous = !item.endDate;
+    const startDateInput = el('input', {
+      type: 'date',
+      'data-edit-start-date': String(item.id),
+      value: item.startDate || '',
+      title: 'Start Date',
+      className: 'bg-slate-800/80 text-slate-200 text-xs rounded px-1.5 py-0.5 border border-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500'
     });
+    const endDateInput = el('input', {
+      type: 'date',
+      'data-edit-end-date': String(item.id),
+      value: item.endDate || '',
+      title: 'End Date',
+      className: 'bg-slate-800/80 text-slate-200 text-xs rounded px-1.5 py-0.5 border border-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-40'
+    });
+    if (isContinuous) endDateInput.disabled = true;
+
+    const contCheckbox = el('input', {
+      type: 'checkbox',
+      'data-edit-continuous': String(item.id),
+      className: 'accent-indigo-500'
+    });
+    contCheckbox.checked = isContinuous;
+
+    const dateCellChildren = [
+      el('div', { className: 'flex items-center gap-1' }, [
+        el('span', { className: 'text-[10px] text-slate-500 w-7', text: 'Start' }),
+        startDateInput
+      ]),
+      el('div', { className: 'flex items-center gap-1' }, [
+        el('span', { className: 'text-[10px] text-slate-500 w-7', text: 'End' }),
+        endDateInput
+      ]),
+      el('label', { className: 'inline-flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer' }, [
+        contCheckbox,
+        el('span', { text: 'Continuous' })
+      ])
+    ];
+    if (isFuture) {
+      dateCellChildren.push(
+        el('div', {}, [
+          el('span', {
+            className: 'inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300',
+            text: `Starts ${formatDateShort(item.startDate)}`
+          })
+        ])
+      );
+    }
+
+    const titleInput = el('input', {
+      type: 'text',
+      'data-edit-title': String(item.id),
+      value: item.title,
+      className: `w-full min-w-[140px] bg-slate-800/80 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${item.cancelled ? 'line-through text-rose-300' : 'text-white'}`
+    });
+
+    const leaderInput = el('input', {
+      type: 'text',
+      'data-edit-leader': String(item.id),
+      value: item.leader || '',
+      className: 'w-full min-w-[110px] bg-slate-800/80 text-slate-200 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    });
+
+    const swapBtn = el('button', {
+      type: 'button',
+      'data-open-swap': String(item.id),
+      className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border border-slate-700 transition',
+      text: 'Swap'
+    });
+
+    const cancelBtn = el('button', {
+      type: 'button',
+      'data-toggle-cancel': String(item.id),
+      className: `px-2 py-1 rounded-lg text-xs font-semibold transition ${item.cancelled ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30' : 'bg-rose-600/20 text-rose-300 border border-rose-500/40 hover:bg-rose-600/30'}`,
+      text: item.cancelled ? 'Uncancel' : 'Cancel'
+    });
+
+    const archiveBtn = el('button', {
+      type: 'button',
+      'data-open-archive': String(item.id),
+      className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition',
+      text: 'Archive'
+    });
+
+    const delBtn = el('button', {
+      type: 'button',
+      'data-delete-class': String(item.id),
+      className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-400 hover:text-rose-200 border border-slate-700 transition',
+      text: 'Del'
+    });
+
+    const tr = el('tr', { className: item.cancelled ? 'bg-rose-950/20' : 'hover:bg-slate-800/40' }, [
+      el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [roomSelectInline]),
+      el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [classAgeSelect]),
+      el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs' }, [
+        el('div', { className: 'font-medium text-slate-200', text: item.day }),
+        el('div', { className: 'text-slate-400', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` })
+      ]),
+      el('td', { className: 'px-3 py-2.5 whitespace-nowrap space-y-1' }, dateCellChildren),
+      el('td', { className: 'px-3 py-3' }, [titleInput]),
+      el('td', { className: 'px-3 py-3' }, [leaderInput]),
+      el('td', { className: 'px-3 py-3 text-right whitespace-nowrap' }, [
+        el('div', { className: 'inline-flex items-center gap-1' }, [swapBtn, cancelBtn, archiveBtn, delBtn])
+      ])
+    ]);
+    tbody.appendChild(tr);
+  });
 
   renderSettingsControls();
 }
@@ -1191,33 +1541,81 @@ async function fetchAdminUsers() {
 }
 
 function renderUsersTable(users) {
+  adminUsersCache = users || [];
   const tbody = document.getElementById('adminUsersBody');
   tbody.replaceChildren();
-  users.forEach(u => {
+  adminUsersCache.forEach(u => {
     const isSelf = currentUser && currentUser.id === u.id;
-    const toggleBtn = el('button', {
-      type: 'button',
-      'data-toggle-user-active': String(u.id),
-      'data-next-active': u.isActive ? '0' : '1',
-      className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isActive ? 'bg-rose-600/15 text-rose-300 border-rose-500/30 hover:bg-rose-600/25' : 'bg-emerald-600/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-600/25'}`,
-      text: u.isActive ? 'Deactivate' : 'Reactivate'
-    });
-    if (isSelf) toggleBtn.disabled = true;
+    const statusBadges = [
+      el('span', {
+        className: `px-2 py-0.5 rounded-full text-xs font-semibold ${u.isActive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700 text-slate-400'}`,
+        text: u.isActive ? 'Active' : 'Disabled'
+      })
+    ];
+    if (u.isLockedOut) {
+      const mins = Math.max(1, Math.ceil((u.retryAfterSeconds || 60) / 60));
+      statusBadges.push(
+        el('span', {
+          className: 'px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30',
+          text: `Locked (${mins}m)`
+        })
+      );
+    }
+    if (u.mustChangePassword) {
+      statusBadges.push(
+        el('span', {
+          className: 'px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300',
+          text: 'Must Change Pwd'
+        })
+      );
+    }
 
-    const tr = el('tr', { className: 'hover:bg-slate-800/40' }, [
+    const actionNodes = [];
+    if (isSelf) {
+      actionNodes.push(el('span', { className: 'text-xs text-slate-500', text: 'You' }));
+    } else {
+      if (u.isLockedOut) {
+        actionNodes.push(
+          el('button', {
+            type: 'button',
+            'data-unlock-user': String(u.id),
+            className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition',
+            text: 'Unlock'
+          })
+        );
+      }
+      actionNodes.push(
+        el('button', {
+          type: 'button',
+          'data-reset-user-pwd': String(u.id),
+          className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isLockedOut ? 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border-indigo-500/40' : 'bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border-slate-700'}`,
+          text: u.isLockedOut ? 'Unlock & Reset Pwd' : 'Reset Pwd'
+        })
+      );
+      actionNodes.push(
+        el('button', {
+          type: 'button',
+          'data-toggle-user-active': String(u.id),
+          'data-next-active': u.isActive ? '0' : '1',
+          className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isActive ? 'bg-rose-600/15 text-rose-300 border-rose-500/30 hover:bg-rose-600/25' : 'bg-emerald-600/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-600/25'}`,
+          text: u.isActive ? 'Deactivate' : 'Reactivate'
+        })
+      );
+    }
+
+    const tr = el('tr', { className: u.isLockedOut ? 'bg-amber-950/20 hover:bg-amber-950/30' : 'hover:bg-slate-800/40' }, [
       el('td', { className: 'px-4 py-3' }, [
         el('div', { className: 'font-semibold text-white', text: u.displayName }),
         el('div', { className: 'text-xs text-slate-400', text: `@${u.username}` })
       ]),
       el('td', { className: 'px-4 py-3 text-xs uppercase tracking-wide text-indigo-300 font-semibold', text: u.role === 'super_admin' ? 'Super Admin' : 'Admin' }),
       el('td', { className: 'px-4 py-3' }, [
-        el('span', {
-          className: `px-2 py-0.5 rounded-full text-xs font-semibold ${u.isActive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700 text-slate-400'}`,
-          text: u.isActive ? 'Active' : 'Disabled'
-        })
+        el('div', { className: 'flex flex-wrap items-center gap-1.5' }, statusBadges)
       ]),
       el('td', { className: 'px-4 py-3 text-xs text-slate-400', text: formatTimestampShort(u.lastLoginAt) }),
-      el('td', { className: 'px-4 py-3 text-right whitespace-nowrap' }, [isSelf ? el('span', { className: 'text-xs text-slate-500', text: 'You' }) : toggleBtn])
+      el('td', { className: 'px-4 py-3 text-right whitespace-nowrap' }, [
+        el('div', { className: 'inline-flex items-center gap-1.5' }, actionNodes)
+      ])
     ]);
     tbody.appendChild(tr);
   });
@@ -1387,6 +1785,9 @@ function renderImportPreview(data) {
     if (row.cancelled) {
       clsCell.appendChild(el('span', { className: 'ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-500/20 text-rose-300', text: 'Cancelled' }));
     }
+    if (row.isArchived) {
+      clsCell.appendChild(el('span', { className: 'ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300', text: 'Archived' }));
+    }
     tbody.appendChild(el('tr', { className: 'hover:bg-slate-800/40' }, [
       el('td', { className: 'px-3 py-2 text-slate-500 tabular-nums', text: String(row.rowNum) }),
       el('td', { className: 'px-3 py-2 font-medium text-white', text: row.roomName }),
@@ -1398,6 +1799,7 @@ function renderImportPreview(data) {
         })
       ]),
       el('td', { className: 'px-3 py-2 whitespace-nowrap', text: `${row.day} · ${formatTime12h(row.start)}–${formatTime12h(row.end)}` }),
+      el('td', { className: 'px-3 py-2 whitespace-nowrap text-xs text-slate-400', text: formatClassDateRange(row) }),
       clsCell,
       el('td', { className: 'px-3 py-2 text-slate-400', text: row.leader || '—' })
     ]));
@@ -1662,12 +2064,35 @@ document.getElementById('createUserForm').addEventListener('submit', async (e) =
     return;
   }
   e.target.reset();
+  resetNoAutofillInputs(e.target);
   showAdminToast(`Created staff account @${data.user.username}.`);
   fetchAdminUsers();
   fetchAuditLog();
 });
 
 document.getElementById('adminUsersBody').addEventListener('click', async (e) => {
+  const unlockBtn = e.target.closest('[data-unlock-user]');
+  if (unlockBtn) {
+    const userId = Number(unlockBtn.getAttribute('data-unlock-user'));
+    const res = await apiFetch(`/api/users/${userId}/unlock`, { method: 'POST' });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAdminToast(data.error || 'Could not unlock account.', { isError: true });
+      return;
+    }
+    showAdminToast(`Unlocked account @${data.user.username}.`);
+    fetchAdminUsers();
+    fetchAuditLog();
+    return;
+  }
+
+  const resetPwdBtn = e.target.closest('[data-reset-user-pwd]');
+  if (resetPwdBtn) {
+    openResetUserPwdModal(Number(resetPwdBtn.getAttribute('data-reset-user-pwd')));
+    return;
+  }
+
   const btn = e.target.closest('[data-toggle-user-active]');
   if (!btn || btn.disabled) return;
   const userId = Number(btn.getAttribute('data-toggle-user-active'));
@@ -1683,6 +2108,37 @@ document.getElementById('adminUsersBody').addEventListener('click', async (e) =>
     return;
   }
   showAdminToast(`${isActive ? 'Reactivated' : 'Deactivated'} @${data.user.username}.`);
+  fetchAdminUsers();
+  fetchAuditLog();
+});
+
+document.getElementById('closeResetUserPwdModalBtn').addEventListener('click', () => document.getElementById('resetUserPwdModal').classList.add('hidden'));
+document.getElementById('cancelResetUserPwdBtn').addEventListener('click', () => document.getElementById('resetUserPwdModal').classList.add('hidden'));
+document.getElementById('resetUserPwdForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeResetUserId) return;
+  const errEl = document.getElementById('resetUserPwdError');
+  errEl.classList.add('hidden');
+  const password = document.getElementById('resetUserTempPwd').value;
+  const mustChangePassword = document.getElementById('resetUserForceChangeCheck').checked;
+  const unlock = document.getElementById('resetUserUnlockCheck').checked;
+
+  const res = await apiFetch(`/api/users/${activeResetUserId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password, mustChangePassword, unlock })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not reset staff password.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  document.getElementById('resetUserPwdModal').classList.add('hidden');
+  activeResetUserId = null;
+  resetNoAutofillInputs(e.target);
+  showAdminToast(`Updated temporary password${unlock ? ' & unlocked' : ''} for @${data.user.username}.`);
   fetchAdminUsers();
   fetchAuditLog();
 });
@@ -1763,7 +2219,7 @@ async function saveAppSettings(changes, msg) {
 document.getElementById('themeDarkBtn').addEventListener('click', () => saveAppSettings({ theme: 'dark' }, 'Door Display theme set to Dark (default).'));
 document.getElementById('themeLightBtn').addEventListener('click', () => saveAppSettings({ theme: 'light' }, 'Door Display theme set to Light (warm off-white).'));
 document.getElementById('churchTzSelect').addEventListener('change', (e) => saveAppSettings({ timezone: e.target.value }, `Church timezone set to ${e.target.value}.`));
-document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `Church logo ${e.target.checked ? 'enabled' : 'hidden'} in app header.`));
+document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `Church logo ${e.target.checked ? 'enabled' : 'hidden'} across header & door displays.`));
 
 // Rooms CRUD: Create & Clear All Notices
 document.getElementById('createRoomForm').addEventListener('submit', async (e) => {
@@ -1800,9 +2256,50 @@ document.getElementById('clearNoticesBtn').addEventListener('click', async () =>
   showAdminToast(`Cleared ${data.clearedCount} Door Notice(s).`);
 });
 
-// Classes CRUD: Create
+// Classes CRUD: Create + Start/End Date Defaults & Continuous toggle
+document.getElementById('newClassStartDate').addEventListener('change', () => {
+  if (!document.getElementById('newClassContinuous').checked && !createEndDateManuallyEdited) {
+    const startVal = document.getElementById('newClassStartDate').value || getChurchTodayStr();
+    const dayVal = document.getElementById('newClassDay').value || 'Sunday';
+    document.getElementById('newClassEndDate').value = computeDefaultEndDate(startVal, dayVal);
+  }
+});
+document.getElementById('newClassDay').addEventListener('change', () => {
+  if (!document.getElementById('newClassContinuous').checked && !createEndDateManuallyEdited) {
+    const startVal = document.getElementById('newClassStartDate').value || getChurchTodayStr();
+    const dayVal = document.getElementById('newClassDay').value || 'Sunday';
+    document.getElementById('newClassEndDate').value = computeDefaultEndDate(startVal, dayVal);
+  }
+});
+document.getElementById('newClassEndDate').addEventListener('input', () => {
+  createEndDateManuallyEdited = true;
+});
+document.getElementById('newClassContinuous').addEventListener('change', (e) => {
+  const endEl = document.getElementById('newClassEndDate');
+  if (e.target.checked) {
+    endEl.value = '';
+    endEl.disabled = true;
+  } else {
+    endEl.disabled = false;
+    createEndDateManuallyEdited = false;
+    const startVal = document.getElementById('newClassStartDate').value || getChurchTodayStr();
+    const dayVal = document.getElementById('newClassDay').value || 'Sunday';
+    endEl.value = computeDefaultEndDate(startVal, dayVal);
+  }
+});
+
+document.getElementById('classViewActiveBtn').addEventListener('click', () => {
+  activeClassListTab = 'active';
+  renderAdminPanel();
+});
+document.getElementById('classViewArchivedBtn').addEventListener('click', () => {
+  activeClassListTab = 'archived';
+  renderAdminPanel();
+});
+
 document.getElementById('createClassForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const isContinuous = document.getElementById('newClassContinuous').checked;
   const payload = {
     title: document.getElementById('newClassTitle').value.trim(),
     ageGroupId: document.getElementById('newClassAgeGroup').value,
@@ -1810,7 +2307,10 @@ document.getElementById('createClassForm').addEventListener('submit', async (e) 
     leader: document.getElementById('newClassLeader').value.trim(),
     day: document.getElementById('newClassDay').value,
     start: document.getElementById('newClassStart').value,
-    end: document.getElementById('newClassEnd').value
+    end: document.getElementById('newClassEnd').value,
+    startDate: document.getElementById('newClassStartDate').value || getChurchTodayStr(),
+    endDate: isContinuous ? null : (document.getElementById('newClassEndDate').value || null),
+    isContinuous
   };
   const res = await apiFetch('/api/classes', {
     method: 'POST',
@@ -1825,9 +2325,97 @@ document.getElementById('createClassForm').addEventListener('submit', async (e) 
   }
   document.getElementById('newClassTitle').value = '';
   document.getElementById('newClassLeader').value = '';
+  syncCreateClassDateDefaults(true);
   lastStateEtag = null;
   await fetchServerState(true);
   showAdminToast(`Added class "${data.class.title}".`);
+});
+
+// Archive & Unarchive Modals
+document.getElementById('closeArchiveModalBtn').addEventListener('click', () => document.getElementById('archiveClassModal').classList.add('hidden'));
+document.getElementById('cancelArchiveModalBtn').addEventListener('click', () => document.getElementById('archiveClassModal').classList.add('hidden'));
+document.getElementById('archiveClassForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeArchiveClassId) return;
+  const errEl = document.getElementById('archiveClassError');
+  errEl.classList.add('hidden');
+  const item = scheduleList.find(c => c.id === activeArchiveClassId);
+  const prevEndDate = item ? item.endDate : null;
+  const endDateVal = document.getElementById('archiveEndDateInput').value || getChurchTodayStr();
+
+  const res = await apiFetch(`/api/classes/${activeArchiveClassId}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endDate: endDateVal, version: item ? item.version : undefined })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not archive class.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  const archivedId = activeArchiveClassId;
+  document.getElementById('archiveClassModal').classList.add('hidden');
+  activeArchiveClassId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  fetchAuditLog();
+  showAdminToast(`Archived "${data.class.title}" (ended ${data.class.endDate}).`, {
+    onUndo: async () => {
+      const undoRes = await apiFetch(`/api/classes/${archivedId}/unarchive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endDate: prevEndDate, isContinuous: !prevEndDate })
+      });
+      if (undoRes.ok) {
+        lastStateEtag = null;
+        await fetchServerState(true);
+        fetchAuditLog();
+      }
+    }
+  });
+});
+
+document.getElementById('closeUnarchiveModalBtn').addEventListener('click', () => document.getElementById('unarchiveClassModal').classList.add('hidden'));
+document.getElementById('cancelUnarchiveModalBtn').addEventListener('click', () => document.getElementById('unarchiveClassModal').classList.add('hidden'));
+document.getElementById('unarchiveContinuousCheck').addEventListener('change', (e) => {
+  const endInput = document.getElementById('unarchiveEndDateInput');
+  endInput.disabled = e.target.checked;
+  if (e.target.checked) {
+    endInput.value = '';
+  } else {
+    const item = scheduleList.find(c => c.id === activeUnarchiveClassId);
+    endInput.value = computeDefaultEndDate(getChurchTodayStr(), item ? item.day : 'Sunday');
+  }
+});
+document.getElementById('unarchiveClassForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeUnarchiveClassId) return;
+  const errEl = document.getElementById('unarchiveClassError');
+  errEl.classList.add('hidden');
+  const item = scheduleList.find(c => c.id === activeUnarchiveClassId);
+  const isContinuous = document.getElementById('unarchiveContinuousCheck').checked;
+  const endDateVal = isContinuous ? null : (document.getElementById('unarchiveEndDateInput').value || null);
+
+  const res = await apiFetch(`/api/classes/${activeUnarchiveClassId}/unarchive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endDate: endDateVal, isContinuous, version: item ? item.version : undefined })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not restore class.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  document.getElementById('unarchiveClassModal').classList.add('hidden');
+  activeUnarchiveClassId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  fetchAuditLog();
+  showAdminToast(`Restored "${data.class.title}" to Active classes.`);
 });
 
 // Move / Swap Modal
@@ -2115,6 +2703,16 @@ document.getElementById('adminRoomsGrid').addEventListener('click', async (e) =>
 });
 
 document.getElementById('adminClassesBody').addEventListener('click', async (e) => {
+  const archiveBtn = e.target.closest('[data-open-archive]');
+  if (archiveBtn) {
+    openArchiveModal(Number(archiveBtn.getAttribute('data-open-archive')));
+    return;
+  }
+  const unarchiveBtn = e.target.closest('[data-open-unarchive]');
+  if (unarchiveBtn) {
+    openUnarchiveModal(Number(unarchiveBtn.getAttribute('data-open-unarchive')));
+    return;
+  }
   const swapBtn = e.target.closest('[data-open-swap]');
   if (swapBtn) {
     openSwapModal(Number(swapBtn.getAttribute('data-open-swap')));
@@ -2156,6 +2754,81 @@ document.getElementById('adminClassesBody').addEventListener('click', async (e) 
 });
 
 document.getElementById('adminClassesBody').addEventListener('change', async (e) => {
+  const startDateEditId = e.target.getAttribute('data-edit-start-date');
+  if (startDateEditId) {
+    const classId = Number(startDateEditId);
+    const item = scheduleList.find(c => c.id === classId);
+    if (!item) return;
+    const prevStart = item.startDate;
+    const nextStart = e.target.value || null;
+    const updated = await patchClass(classId, { startDate: nextStart });
+    if (updated) {
+      renderAdminPanel();
+      renderScheduleTable();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(`Updated start date for "${updated.title}".`, {
+        onUndo: async () => {
+          const reverted = await patchClass(classId, { startDate: prevStart });
+          if (reverted) { renderAdminPanel(); renderScheduleTable(); renderDisplay(); fetchAuditLog(); }
+        }
+      });
+    } else {
+      renderAdminPanel();
+    }
+    return;
+  }
+  const endDateEditId = e.target.getAttribute('data-edit-end-date');
+  if (endDateEditId) {
+    const classId = Number(endDateEditId);
+    const item = scheduleList.find(c => c.id === classId);
+    if (!item) return;
+    const prevEnd = item.endDate;
+    const nextEnd = e.target.value || null;
+    const updated = await patchClass(classId, { endDate: nextEnd, isContinuous: !nextEnd });
+    if (updated) {
+      populateSelectors();
+      renderAdminPanel();
+      renderScheduleTable();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(`Updated end date for "${updated.title}".`, {
+        onUndo: async () => {
+          const reverted = await patchClass(classId, { endDate: prevEnd, isContinuous: !prevEnd });
+          if (reverted) { populateSelectors(); renderAdminPanel(); renderScheduleTable(); renderDisplay(); fetchAuditLog(); }
+        }
+      });
+    } else {
+      renderAdminPanel();
+    }
+    return;
+  }
+  const contEditId = e.target.getAttribute('data-edit-continuous');
+  if (contEditId) {
+    const classId = Number(contEditId);
+    const item = scheduleList.find(c => c.id === classId);
+    if (!item) return;
+    const prevEnd = item.endDate;
+    const nextCont = Boolean(e.target.checked);
+    const nextEnd = nextCont ? null : computeDefaultEndDate(item.startDate || getChurchTodayStr(), item.day);
+    const updated = await patchClass(classId, { isContinuous: nextCont, endDate: nextEnd });
+    if (updated) {
+      populateSelectors();
+      renderAdminPanel();
+      renderScheduleTable();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(`${nextCont ? 'Set Continuous' : `Set end date ${updated.endDate}`} for "${updated.title}".`, {
+        onUndo: async () => {
+          const reverted = await patchClass(classId, { isContinuous: !prevEnd, endDate: prevEnd });
+          if (reverted) { populateSelectors(); renderAdminPanel(); renderScheduleTable(); renderDisplay(); fetchAuditLog(); }
+        }
+      });
+    } else {
+      renderAdminPanel();
+    }
+    return;
+  }
   const roomEditId = e.target.getAttribute('data-edit-room');
   if (roomEditId) {
     const classId = Number(roomEditId);
@@ -2259,6 +2932,7 @@ dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-i
 dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('border-indigo-500'); handleSpreadsheetFile(e.dataTransfer.files[0]); });
 
 (async function init() {
+  setupNoAutofillGuards();
   const params = new URLSearchParams(window.location.search);
   if (params.get('kiosk') === '1') {
     setLiveClock(true);

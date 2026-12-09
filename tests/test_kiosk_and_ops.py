@@ -31,6 +31,8 @@ def test_self_hosted_assets_strict_csp_and_manifest(tmp_path):
 
     logo = c.get("/assets/LBC-logo.png")
     assert logo.status_code == 200 and logo.data[:8] == b"\x89PNG\r\n\x1a\n"
+    logo_white = c.get("/assets/LBC-logo-white.png")
+    assert logo_white.status_code == 200 and logo_white.data[:8] == b"\x89PNG\r\n\x1a\n"
 
     manifest_res = c.get("/manifest.webmanifest")
     assert manifest_res.status_code == 200
@@ -55,13 +57,15 @@ def test_self_hosted_assets_strict_csp_and_manifest(tmp_path):
     assert 'href="/assets/styles.css"' in html
     assert 'apple-mobile-web-app-capable' in html
     assert 'viewport-fit=cover' in html
-    # LBC logo belongs in the main app header, NOT inside the door kiosk display frame
+    # LBC white logo belongs in main app header AND lower-left of door/kiosk display footer
     assert 'id="headerLogoPlate"' in html
-    assert 'id="displayLogoPlate"' not in html
+    assert 'src="/assets/LBC-logo-white.png"' in html
+    assert 'id="displayLogo"' in html
 
     # 3. Full-bleed responsive kiosk layout compiled into self-hosted CSS & wired in app.js
     css_text = css.data.decode("utf-8")
     assert "body.kiosk-mode" in css_text
+    assert "#displayLogo" in css_text
     assert "safe-area-inset-top" in css_text
     assert "100dvh" in css_text
 

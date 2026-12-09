@@ -188,6 +188,12 @@ body.kiosk-mode #displayFooter {
   padding-top: 0;
 }
 
+body.kiosk-mode #displayLogo {
+  height: clamp(1.35rem, 3.6vmin, 2.75rem);
+  width: auto;
+  opacity: 0.85;
+}
+
 /* Compact landscape screens (e.g. 8" tablets, 720p displays) */
 @media (max-height: 620px) {
   body.kiosk-mode #ageBanner {
@@ -210,6 +216,10 @@ body.kiosk-mode #displayFooter {
 
   body.kiosk-mode #upNextCard {
     padding: clamp(0.7rem, 1.8vmin, 1.15rem) clamp(1.1rem, 2.8vmin, 2rem);
+  }
+
+  body.kiosk-mode #displayLogo {
+    height: clamp(1.1rem, 2.8vmin, 1.85rem);
   }
 }
 

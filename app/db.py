@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -213,6 +213,20 @@ CREATE INDEX IF NOT EXISTS idx_staged_imports_expires ON staged_imports(expires_
 """
 
 
+def _ensure_column(conn: sqlite3.Connection, table_name: str, column_name: str, column_def: str):
+    existing_cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+    if column_name not in existing_cols:
+        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_def}")
+
+
+def _apply_migration_v3(conn: sqlite3.Connection):
+    _ensure_column(conn, "classes", "start_date", "TEXT")
+    _ensure_column(conn, "classes", "end_date", "TEXT")
+    _ensure_column(conn, "classes", "archived", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "auth_rate_limits", "last_ip", "TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_classes_active_dates ON classes(archived, start_date, end_date)")
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -348,14 +362,17 @@ def _seed_from_payload(conn: sqlite3.Connection, payload: dict, source: str = "u
         conn.execute(
             """
             INSERT INTO classes
-                (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 age_id,
                 rid,
                 str(item.get("day") or "Sunday").strip(),
                 item.get("date") or None,
+                item.get("startDate") or item.get("start_date") or None,
+                item.get("endDate") or item.get("end_date") or None,
+                1 if item.get("archived") else 0,
                 str(item.get("start") or "09:00").strip(),
                 str(item.get("end") or "10:00").strip(),
                 str(item.get("title") or "Scheduled Class").strip(),
@@ -386,6 +403,10 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                     sql = stmt.strip()
                     if sql:
                         conn.execute(sql)
+                conn.execute("PRAGMA user_version = 2;")
+                version = 2
+            if version < 3:
+                _apply_migration_v3(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()
