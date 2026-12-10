@@ -13,8 +13,35 @@ let ageGroupsMap = {};
 let roomsList = [];
 let roomsMap = {};
 let scheduleList = [];
+let themesList = [];
+let fontPresets = [
+  { id: 'clean', label: 'Clean Sans (Default)', stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
+  { id: 'playful', label: 'Playful / VBS Rounded (Fredoka)', stack: '"LBC Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif' },
+  { id: 'bold', label: 'Bold Impact (Oswald)', stack: '"LBC Oswald", "Arial Narrow", Impact, sans-serif' },
+  { id: 'modern', label: 'Modern Geometric (Montserrat)', stack: '"LBC Montserrat", "Segoe UI", Roboto, sans-serif' },
+  { id: 'classic', label: 'Classic Serif (Merriweather)', stack: '"LBC Merriweather", Georgia, "Times New Roman", serif' },
+  { id: 'handcrafted', label: 'Handcrafted Display (Caveat)', stack: '"LBC Caveat", "Brush Script MT", cursive' }
+];
+let graphicSlots = [
+  { id: 'background', label: 'Background', defaultLabel: 'Background', hint: 'Full-bleed canvas behind class cards' },
+  { id: 'logo', label: 'Event Logo', defaultLabel: 'Event Logo', hint: 'Lower-left footer alongside or replacing church logo' },
+  { id: 'banner', label: 'Banner Header Art', defaultLabel: 'Banner Header Art', hint: 'Subtle artwork inside top room banner' },
+  { id: 'corner', label: 'Corner Accent', defaultLabel: 'Corner Accent', hint: 'Decorative graphic in lower-right corner' },
+  { id: 'custom', label: 'Custom Graphic', defaultLabel: 'Custom Graphic', hint: 'Saved in theme gallery for color extraction / reference' }
+];
+const DEFAULT_OVERNIGHT_DAYS = {
+  Sunday: { enabled: true, start: '21:00', end: '08:00' },
+  Monday: { enabled: true, start: '21:00', end: '08:00' },
+  Tuesday: { enabled: true, start: '21:00', end: '08:00' },
+  Wednesday: { enabled: true, start: '21:00', end: '08:00' },
+  Thursday: { enabled: true, start: '21:00', end: '08:00' },
+  Friday: { enabled: true, start: '21:00', end: '09:00' },
+  Saturday: { enabled: true, start: '21:00', end: '07:30' }
+};
+let starterThemePresets = [];
+let geminiThemesConfigured = false;
 const STATE_CACHE_KEY = 'lbc_signs_cached_state_v1';
-let appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true };
+let appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, overnight: null };
 let lastStateEtag = null;
 let knownBuildId = null;
 let serverClockOffsetMs = 0;
@@ -23,6 +50,7 @@ let lastSyncedAt = null;
 let requestedUrlRoom = new URLSearchParams(window.location.search).get('room');
 let isUrlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
 let isKioskMode = false;
+let isOvernightBlackoutRendered = false;
 let lastRenderedBannerBg = '#1e293b';
 
 let useLiveClock = false;
@@ -83,12 +111,15 @@ async function apiFetch(url, options = {}, _retriedCsrf = false) {
     if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
   }
   const res = await fetch(url, { ...options, method, headers });
-  if (res.status === 403 && !_retriedCsrf) {
+  if (res.status === 403) {
     const clone = res.clone();
     const body = await clone.json().catch(() => ({}));
-    if (body.code === 'CSRF_ERROR') {
+    if (body.code === 'CSRF_ERROR' && !_retriedCsrf) {
       await checkAuthStatus();
       return apiFetch(url, options, true);
+    }
+    if (body.code === 'PASSWORD_CHANGE_REQUIRED') {
+      openPasswordModal(true);
     }
   }
   return res;
@@ -155,12 +186,15 @@ function applyStatePayload(data, fromCache = false) {
       serverClockOffsetMs = parsedServer - Date.now();
     }
   }
-  appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, ...(data.settings || {}) };
+  appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, overnight: null, ...(data.settings || {}) };
   ageGroups = data.ageGroups || [];
   ageGroupsMap = data.ageGroupsMap || {};
   roomsList = data.rooms || [];
   roomsMap = data.roomsMap || {};
   scheduleList = data.scheduleList || [];
+  themesList = data.themes || [];
+  if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
+  if (Array.isArray(data.graphicSlots) && data.graphicSlots.length) graphicSlots = data.graphicSlots;
   if (!fromCache) {
     isOffline = false;
     lastSyncedAt = Date.now();
@@ -306,6 +340,9 @@ async function checkAuthStatus() {
     isAdminUnlocked = Boolean(data.authenticated);
     currentUser = data.user || null;
     updateAuthUI();
+    if (isAdminUnlocked && currentUser && currentUser.mustChangePassword && !isKioskMode) {
+      openPasswordModal(true);
+    }
   } catch (err) {}
 }
 
@@ -349,33 +386,232 @@ function hhmmToMinutes(hhmm) {
   return (h || 0) * 60 + (m || 0);
 }
 
-function getActiveDayAndTime() {
-  if (useLiveClock) {
-    const correctedNow = new Date(Date.now() + serverClockOffsetMs);
-    const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
-    try {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        weekday: 'long',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23'
-      }).formatToParts(correctedNow);
-      const weekday = (parts.find(p => p.type === 'weekday') || {}).value || DAYS_OF_WEEK[correctedNow.getDay()];
-      let hour = (parts.find(p => p.type === 'hour') || {}).value || '00';
-      if (hour === '24') hour = '00';
-      const minute = (parts.find(p => p.type === 'minute') || {}).value || '00';
-      return { day: weekday, time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}` };
-    } catch (err) {
-      return {
-        day: DAYS_OF_WEEK[correctedNow.getDay()],
-        time: `${String(correctedNow.getHours()).padStart(2, '0')}:${String(correctedNow.getMinutes()).padStart(2, '0')}`
-      };
+function getChurchTodayStr() {
+  const correctedNow = new Date(Date.now() + serverClockOffsetMs);
+  const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(correctedNow);
+    const y = (parts.find(p => p.type === 'year') || {}).value;
+    const m = (parts.find(p => p.type === 'month') || {}).value;
+    const d = (parts.find(p => p.type === 'day') || {}).value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch (err) {}
+  return `${correctedNow.getFullYear()}-${String(correctedNow.getMonth() + 1).padStart(2, '0')}-${String(correctedNow.getDate()).padStart(2, '0')}`;
+}
+
+function addDaysDateStr(yyyyMmDd, days) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
+  if (!m) return yyyyMmDd;
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function hexToRgba(hex, alpha = 1) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || '').trim());
+  if (!m) return `rgba(15, 23, 42, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
+function getFontStack(presetId) {
+  const found = fontPresets.find(f => f.id === presetId);
+  return found ? found.stack : fontPresets[0].stack;
+}
+
+function isThemeArchived(theme, todayStr = getChurchTodayStr()) {
+  if (!theme) return false;
+  if (theme.archived) return true;
+  if (theme.endDate && todayStr && todayStr > theme.endDate) return true;
+  return false;
+}
+
+function getActiveThemeForRoom(roomId, activeDate = getChurchTodayStr()) {
+  if (!roomId || !themesList.length) return null;
+  const matching = themesList.filter(t => {
+    if (isThemeArchived(t, activeDate)) return false;
+    if (t.startDate && activeDate && activeDate < t.startDate) return false;
+    if (t.endDate && activeDate && activeDate > t.endDate) return false;
+    return Boolean(t.applyAllRooms) || (Array.isArray(t.roomIds) && t.roomIds.includes(roomId));
+  });
+  if (!matching.length) return null;
+  // Room-specific themes take precedence over All-Rooms themes; newest ID breaks ties
+  matching.sort((a, b) => {
+    const specDiff = Number(Boolean(a.applyAllRooms)) - Number(Boolean(b.applyAllRooms));
+    if (specDiff !== 0) return specDiff;
+    return (b.id || 0) - (a.id || 0);
+  });
+  return matching[0];
+}
+
+function addMonthsDateStr(yyyyMmDd, months) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
+  if (!m) return yyyyMmDd;
+  const origYear = parseInt(m[1], 10);
+  const origMonth = parseInt(m[2], 10) - 1;
+  const origDay = parseInt(m[3], 10);
+  const totalMonths = origYear * 12 + origMonth + months;
+  const year = Math.floor(totalMonths / 12);
+  const month = totalMonths % 12;
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = Math.min(origDay, daysInMonth);
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function computeDefaultEndDate(startDateStr, classDay) {
+  const sixMoStr = addMonthsDateStr(startDateStr || getChurchTodayStr(), 6);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sixMoStr);
+  if (!m) return sixMoStr;
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  const targetDow = DAYS_OF_WEEK.indexOf(classDay);
+  const rawDow = dt.getUTCDay();
+  const offset = targetDow >= 0 ? (targetDow - rawDow + 7) % 7 : 0;
+  dt.setUTCDate(dt.getUTCDate() + offset);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function isClassArchived(item, todayStr = getChurchTodayStr()) {
+  if (!item) return false;
+  if (item.archived) return true;
+  if (item.endDate && todayStr && todayStr > item.endDate) return true;
+  return false;
+}
+
+function isClassVisibleOnDate(item, dateStr = getChurchTodayStr()) {
+  if (!item || isClassArchived(item, dateStr)) return false;
+  if (item.startDate && dateStr && dateStr < item.startDate) return false;
+  if (item.endDate && dateStr && dateStr > item.endDate) return false;
+  return true;
+}
+
+function dateRangesOverlap(startA, endA, startB, endB) {
+  if (startA && endB && startA > endB) return false;
+  if (startB && endA && startB > endA) return false;
+  return true;
+}
+
+function formatDateShort(yyyyMmDd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
+  if (!m) return yyyyMmDd || '—';
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  return dt.toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatClassDateRange(item) {
+  const startTxt = item.startDate ? formatDateShort(item.startDate) : null;
+  const endTxt = item.endDate ? formatDateShort(item.endDate) : 'Continuous';
+  return startTxt ? `${startTxt} – ${endTxt}` : endTxt;
+}
+
+function getLiveChurchDayAndTime() {
+  const correctedNow = new Date(Date.now() + serverClockOffsetMs);
+  const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(correctedNow);
+    const weekday = (parts.find(p => p.type === 'weekday') || {}).value || DAYS_OF_WEEK[correctedNow.getDay()];
+    let hour = (parts.find(p => p.type === 'hour') || {}).value || '00';
+    if (hour === '24') hour = '00';
+    const minute = (parts.find(p => p.type === 'minute') || {}).value || '00';
+    return { day: weekday, time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}` };
+  } catch (err) {
+    return {
+      day: DAYS_OF_WEEK[correctedNow.getDay()],
+      time: `${String(correctedNow.getHours()).padStart(2, '0')}:${String(correctedNow.getMinutes()).padStart(2, '0')}`
+    };
+  }
+}
+
+function getOvernightConfig() {
+  const raw = (appSettings && appSettings.overnight) || {};
+  const days = {};
+  DAYS_OF_WEEK.forEach(d => {
+    const def = DEFAULT_OVERNIGHT_DAYS[d];
+    const entry = (raw.days && raw.days[d]) || {};
+    days[d] = {
+      enabled: entry.enabled !== undefined ? Boolean(entry.enabled) : def.enabled,
+      start: entry.start || def.start,
+      end: entry.end || def.end
+    };
+  });
+  return {
+    enabled: Boolean(raw.enabled),
+    overrideMode: raw.overrideMode || 'auto',
+    overrideUntil: raw.overrideUntil || null,
+    days
+  };
+}
+
+function isOvernightBlackoutActive(overnightCfg, dayName, hhmm, nowMs = Date.now() + serverClockOffsetMs) {
+  const cfg = overnightCfg || getOvernightConfig();
+  const mode = cfg.overrideMode || 'auto';
+  let overrideActive = mode === 'force_awake' || mode === 'force_blackout';
+  if (overrideActive && cfg.overrideUntil) {
+    const untilMs = Date.parse(cfg.overrideUntil);
+    if (!Number.isNaN(untilMs) && nowMs >= untilMs) {
+      overrideActive = false;
     }
+  }
+  if (overrideActive) {
+    return {
+      active: mode === 'force_blackout',
+      reason: mode === 'force_blackout' ? 'override_blackout' : 'override_awake'
+    };
+  }
+  if (!cfg.enabled) {
+    return { active: false, reason: 'disabled' };
+  }
+  const idx = DAYS_OF_WEEK.indexOf(dayName);
+  if (idx < 0 || !hhmm) {
+    return { active: false, reason: 'invalid_time' };
+  }
+  const todayRule = cfg.days && cfg.days[dayName];
+  if (todayRule && todayRule.enabled) {
+    const s = todayRule.start;
+    const e = todayRule.end;
+    if (s === e) return { active: true, reason: 'schedule_all_day' };
+    if (s < e && hhmm >= s && hhmm < e) return { active: true, reason: 'schedule_same_day' };
+    if (s > e && hhmm >= s) return { active: true, reason: 'schedule_tonight' };
+  }
+  const prevDay = DAYS_OF_WEEK[(idx + 6) % 7];
+  const prevRule = cfg.days && cfg.days[prevDay];
+  if (prevRule && prevRule.enabled) {
+    const ps = prevRule.start;
+    const pe = prevRule.end;
+    if (ps > pe && hhmm < pe) return { active: true, reason: 'schedule_overnight_wrap' };
+  }
+  return { active: false, reason: 'awake' };
+}
+
+function formatOvernightWindowLabel(dayName, enabled, start, end) {
+  if (!enabled) return 'Disabled (stays awake)';
+  const idx = DAYS_OF_WEEK.indexOf(dayName);
+  const shortDay = dayName.slice(0, 3);
+  const nextShort = DAYS_OF_WEEK[(idx + 1) % 7].slice(0, 3);
+  if (start === end) return `${shortDay} all day (24 hrs)`;
+  if (start > end) return `${shortDay} ${formatTime12h(start)} → ${nextShort} ${formatTime12h(end)}`;
+  return `${shortDay} ${formatTime12h(start)} – ${formatTime12h(end)}`;
+}
+
+function getActiveDayAndTime() {
+  const activeDate = getChurchTodayStr();
+  if (useLiveClock) {
+    const live = getLiveChurchDayAndTime();
+    return { day: live.day, time: live.time, date: activeDate };
   }
   return {
     day: document.getElementById('daySelect').value,
-    time: document.getElementById('timeSelect').value || '09:30'
+    time: document.getElementById('timeSelect').value || '09:30',
+    date: activeDate
   };
 }
 
@@ -435,104 +671,294 @@ function populateSelectors() {
 
   const daySelect = document.getElementById('daySelect');
   const prevDay = daySelect.value;
-  const days = [...new Set(scheduleList.map(s => s.day))];
+  const today = getChurchTodayStr();
+  const activeSchedule = scheduleList.filter(s => !isClassArchived(s, today));
+  const days = [...new Set(activeSchedule.map(s => s.day))];
   daySelect.replaceChildren();
   (days.length ? days : ['Sunday']).forEach(d => {
     daySelect.appendChild(el('option', { value: d, text: d }));
   });
   if (days.includes(prevDay)) daySelect.value = prevDay;
 
-  document.getElementById('datasetBadge').textContent = `${roomsList.length} rooms · ${scheduleList.length} classes`;
+  const archivedCount = scheduleList.length - activeSchedule.length;
+  document.getElementById('datasetBadge').textContent = archivedCount > 0
+    ? `${roomsList.length} rooms · ${activeSchedule.length} active (${archivedCount} archived)`
+    : `${roomsList.length} rooms · ${activeSchedule.length} classes`;
+  syncCreateClassDateDefaults(false);
 }
 
-function applyDisplayTheme() {
+function applyDisplayTheme(activeRoomTheme = null) {
   const isLight = (appSettings && appSettings.theme) === 'light';
   const view = document.getElementById('viewDisplay');
   const frame = document.getElementById('ipadFrame');
   const body = document.getElementById('displayBody');
+  const bgOverlay = document.getElementById('displayBgOverlay');
   const card = document.getElementById('currentClassCard');
   const nextCard = document.getElementById('upNextCard');
+  const headingEl = document.getElementById('currentClassHeading');
+  const timeLbl = document.getElementById('currentTimeLabel');
+  const leaderLbl = document.getElementById('currentLeaderLabel');
+  const windowEl = document.getElementById('currentWindow');
+  const leaderEl = document.getElementById('currentLeader');
+  const upNextLbl = document.getElementById('upNextLabel');
+  const nextClassEl = document.getElementById('nextClass');
+  const nextWinEl = document.getElementById('nextWindow');
+  const displayFooter = document.getElementById('displayFooter');
 
-  view.style.backgroundColor = isLight ? '#FAF8F4' : '';
-  document.body.style.backgroundColor = (isLight && isKioskMode) ? '#FAF8F4' : '';
-  frame.className = isLight
-    ? 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-xl border border-stone-200 transition-colors duration-300 bg-white'
-    : 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border border-slate-800 transition-colors duration-300 bg-slate-900';
-  body.className = isLight
-    ? 'p-6 sm:p-10 space-y-6 bg-[#FAF8F4] transition-colors duration-300'
-    : 'p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300';
-  card.className = isLight
-    ? 'rounded-2xl bg-white border border-stone-200 p-6 sm:p-8 shadow-sm transition-colors duration-300'
-    : 'rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300';
-  nextCard.className = isLight
-    ? 'rounded-2xl bg-white border border-stone-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-colors duration-300'
-    : 'rounded-2xl bg-slate-800/40 border border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300';
+  if (activeRoomTheme) {
+    const isLightSurface = activeRoomTheme.cardSurface === 'light';
+    const cardAlpha = typeof activeRoomTheme.cardOpacity === 'number' ? activeRoomTheme.cardOpacity : 0.84;
+    const overlayAlpha = typeof activeRoomTheme.bgOverlayOpacity === 'number' ? activeRoomTheme.bgOverlayOpacity : 0.45;
+    const cardRgba = hexToRgba(activeRoomTheme.cardBg || (isLightSurface ? '#ffffff' : '#1e293b'), cardAlpha);
+    const nextCardRgba = hexToRgba(activeRoomTheme.cardBg || (isLightSurface ? '#ffffff' : '#1e293b'), Math.max(0.55, cardAlpha - 0.08));
+    const pageBg = activeRoomTheme.pageBg || '#0f172a';
+    const borderCls = isLightSurface ? 'border-stone-200/80' : 'border-white/15';
 
-  document.getElementById('currentClassHeading').className = isLight
-    ? 'text-xs font-semibold uppercase tracking-widest text-[#5B6270]'
-    : 'text-xs font-semibold uppercase tracking-widest text-slate-400';
-  document.getElementById('currentTimeLabel').className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
-  document.getElementById('currentLeaderLabel').className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
-  document.getElementById('currentWindow').className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
-  document.getElementById('currentLeader').className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
-  document.getElementById('upNextLabel').className = isLight
-    ? 'text-xs font-bold uppercase tracking-wider text-[#5B6270]'
-    : 'text-xs font-bold uppercase tracking-wider text-slate-400';
-  document.getElementById('nextClass').className = isLight
-    ? 'text-base sm:text-lg font-semibold text-[#1C1F24]'
-    : 'text-base sm:text-lg font-semibold text-slate-200';
-  document.getElementById('nextWindow').className = isLight
-    ? 'text-sm font-medium text-[#5B6270]'
-    : 'text-sm font-medium text-slate-400';
+    view.style.backgroundColor = pageBg;
+    document.body.style.backgroundColor = isKioskMode ? pageBg : '';
 
+    frame.className = `has-room-theme w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border ${isLightSurface ? 'border-stone-200' : 'border-slate-800'} transition-colors duration-300`;
+    frame.style.setProperty('--theme-font-heading', activeRoomTheme.fontHeadingStack || getFontStack(activeRoomTheme.fontHeading));
+    frame.style.setProperty('--theme-font-body', activeRoomTheme.fontBodyStack || getFontStack(activeRoomTheme.fontBody));
+    frame.style.backgroundColor = pageBg;
+
+    body.className = 'relative overflow-hidden p-6 sm:p-10 space-y-6 transition-colors duration-300';
+    body.style.backgroundColor = pageBg;
+    if (activeRoomTheme.bgImageUrl) {
+      body.style.backgroundImage = `url("${activeRoomTheme.bgImageUrl}")`;
+      body.style.backgroundSize = 'cover';
+      body.style.backgroundPosition = 'center';
+      if (bgOverlay) {
+        bgOverlay.classList.remove('hidden');
+        bgOverlay.style.backgroundColor = hexToRgba(activeRoomTheme.bgOverlayColor || pageBg, overlayAlpha);
+      }
+    } else {
+      body.style.backgroundImage = '';
+      if (bgOverlay) {
+        bgOverlay.classList.add('hidden');
+        bgOverlay.style.backgroundColor = '';
+      }
+    }
+
+    card.className = `relative z-10 rounded-2xl border ${borderCls} p-6 sm:p-8 shadow-lg backdrop-blur-md transition-colors duration-300`;
+    card.style.backgroundColor = cardRgba;
+    nextCard.className = `relative z-10 rounded-2xl border ${borderCls} px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-md backdrop-blur-md transition-colors duration-300`;
+    nextCard.style.backgroundColor = nextCardRgba;
+
+    const txt = activeRoomTheme.cardText || (isLightSurface ? '#1c1f24' : '#ffffff');
+    const muted = activeRoomTheme.cardMutedText || (isLightSurface ? '#5b6270' : '#cbd5e1');
+    headingEl.className = 'text-xs font-semibold uppercase tracking-widest';
+    headingEl.style.color = muted;
+    timeLbl.className = '';
+    timeLbl.style.color = muted;
+    leaderLbl.className = '';
+    leaderLbl.style.color = muted;
+    windowEl.className = 'font-semibold';
+    windowEl.style.color = txt;
+    leaderEl.className = 'font-semibold';
+    leaderEl.style.color = txt;
+    upNextLbl.className = 'text-xs font-bold uppercase tracking-wider';
+    upNextLbl.style.color = muted;
+    nextClassEl.className = 'text-base sm:text-lg font-semibold';
+    nextClassEl.style.color = txt;
+    nextWinEl.className = 'text-sm font-medium';
+    nextWinEl.style.color = muted;
+
+    const canvasHex = activeRoomTheme.bgImageUrl ? (activeRoomTheme.bgOverlayColor || pageBg) : pageBg;
+    const isLightCanvas = hexToLuminance(canvasHex) > 0.42;
+    if (displayFooter) {
+      displayFooter.style.color = isLightCanvas ? '#475569' : '#cbd5e1';
+    }
+    const showLogo = appSettings.showLogo !== false;
+    const hasEventLogo = Boolean(activeRoomTheme.logoImageUrl);
+    const hideChurchLogo = !showLogo || (hasEventLogo && Boolean(activeRoomTheme.replaceChurchLogo));
+    const displayLogo = document.getElementById('displayLogo');
+    if (displayLogo) {
+      const desiredSrc = isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+      if (displayLogo.getAttribute('src') !== desiredSrc) {
+        displayLogo.setAttribute('src', desiredSrc);
+      }
+      displayLogo.classList.toggle('hidden', hideChurchLogo);
+    }
+    const eventLogoEl = document.getElementById('themeEventLogo');
+    if (eventLogoEl) {
+      if (hasEventLogo) {
+        eventLogoEl.setAttribute('src', activeRoomTheme.logoImageUrl);
+        eventLogoEl.setAttribute('alt', activeRoomTheme.name || 'Event Logo');
+        eventLogoEl.classList.remove('hidden');
+      } else {
+        eventLogoEl.classList.add('hidden');
+        eventLogoEl.removeAttribute('src');
+      }
+    }
+    const bannerArtEl = document.getElementById('bannerBgArt');
+    if (bannerArtEl) {
+      if (activeRoomTheme.bannerImageUrl) {
+        bannerArtEl.style.backgroundImage = `url("${activeRoomTheme.bannerImageUrl}")`;
+        bannerArtEl.classList.remove('hidden');
+      } else {
+        bannerArtEl.style.backgroundImage = '';
+        bannerArtEl.classList.add('hidden');
+      }
+    }
+    const cornerEl = document.getElementById('themeCornerGraphic');
+    if (cornerEl) {
+      if (activeRoomTheme.cornerImageUrl) {
+        cornerEl.setAttribute('src', activeRoomTheme.cornerImageUrl);
+        cornerEl.setAttribute('alt', '');
+        cornerEl.classList.remove('hidden');
+      } else {
+        cornerEl.classList.add('hidden');
+        cornerEl.removeAttribute('src');
+      }
+    }
+  } else {
+    frame.style.removeProperty('--theme-font-heading');
+    frame.style.removeProperty('--theme-font-body');
+    frame.style.backgroundColor = '';
+    body.style.backgroundColor = '';
+    body.style.backgroundImage = '';
+    body.style.backgroundSize = '';
+    body.style.backgroundPosition = '';
+    if (bgOverlay) {
+      bgOverlay.classList.add('hidden');
+      bgOverlay.style.backgroundColor = '';
+    }
+    const bannerArtEl = document.getElementById('bannerBgArt');
+    if (bannerArtEl) {
+      bannerArtEl.style.backgroundImage = '';
+      bannerArtEl.classList.add('hidden');
+    }
+    const cornerEl = document.getElementById('themeCornerGraphic');
+    if (cornerEl) {
+      cornerEl.classList.add('hidden');
+      cornerEl.removeAttribute('src');
+    }
+    const eventLogoEl = document.getElementById('themeEventLogo');
+    if (eventLogoEl) {
+      eventLogoEl.classList.add('hidden');
+      eventLogoEl.removeAttribute('src');
+    }
+    card.style.backgroundColor = '';
+    nextCard.style.backgroundColor = '';
+    [headingEl, timeLbl, leaderLbl, windowEl, leaderEl, upNextLbl, nextClassEl, nextWinEl].forEach(n => {
+      if (n) n.style.color = '';
+    });
+    if (displayFooter) displayFooter.style.color = '';
+
+    view.style.backgroundColor = isLight ? '#FAF8F4' : '';
+    document.body.style.backgroundColor = (isLight && isKioskMode) ? '#FAF8F4' : '';
+    frame.className = isLight
+      ? 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-xl border border-stone-200 transition-colors duration-300 bg-white'
+      : 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border border-slate-800 transition-colors duration-300 bg-slate-900';
+    body.className = isLight
+      ? 'relative overflow-hidden p-6 sm:p-10 space-y-6 bg-[#FAF8F4] transition-colors duration-300'
+      : 'relative overflow-hidden p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300';
+    card.className = isLight
+      ? 'relative z-10 rounded-2xl bg-white border border-stone-200 p-6 sm:p-8 shadow-sm transition-colors duration-300'
+      : 'relative z-10 rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300';
+    nextCard.className = isLight
+      ? 'relative z-10 rounded-2xl bg-white border border-stone-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-colors duration-300'
+      : 'relative z-10 rounded-2xl bg-slate-800/40 border border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300';
+
+    headingEl.className = isLight
+      ? 'text-xs font-semibold uppercase tracking-widest text-[#5B6270]'
+      : 'text-xs font-semibold uppercase tracking-widest text-slate-400';
+    timeLbl.className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
+    leaderLbl.className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
+    windowEl.className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
+    leaderEl.className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
+    upNextLbl.className = isLight
+      ? 'text-xs font-bold uppercase tracking-wider text-[#5B6270]'
+      : 'text-xs font-bold uppercase tracking-wider text-slate-400';
+    nextClassEl.className = isLight
+      ? 'text-base sm:text-lg font-semibold text-[#1C1F24]'
+      : 'text-base sm:text-lg font-semibold text-slate-200';
+    nextWinEl.className = isLight
+      ? 'text-sm font-medium text-[#5B6270]'
+      : 'text-sm font-medium text-slate-400';
+
+    const showLogo = appSettings.showLogo !== false;
+    const displayLogo = document.getElementById('displayLogo');
+    if (displayLogo) {
+      const desiredSrc = isLight ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+      if (displayLogo.getAttribute('src') !== desiredSrc) {
+        displayLogo.setAttribute('src', desiredSrc);
+      }
+      displayLogo.classList.toggle('hidden', !showLogo);
+    }
+  }
+
+  const useLightNote = activeRoomTheme ? (activeRoomTheme.cardSurface === 'light') : isLight;
   const noteBanner = document.getElementById('roomNoteBanner');
   noteBanner.className = noteBanner.classList.contains('hidden')
-    ? (isLight
+    ? (useLightNote
         ? 'hidden px-6 sm:px-10 py-3 bg-amber-100 border-b border-amber-300 text-amber-950 text-sm sm:text-base font-medium flex items-center gap-2'
         : 'hidden px-6 sm:px-10 py-3 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-sm sm:text-base font-medium flex items-center gap-2')
-    : (isLight
+    : (useLightNote
         ? 'px-6 sm:px-10 py-3 bg-amber-100 border-b border-amber-300 text-amber-950 text-sm sm:text-base font-medium flex items-center gap-2'
         : 'px-6 sm:px-10 py-3 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-sm sm:text-base font-medium flex items-center gap-2');
 }
 
 function renderDisplay() {
-  applyDisplayTheme();
   const isLight = (appSettings && appSettings.theme) === 'light';
   const showLogo = appSettings.showLogo !== false;
   const logoPlate = document.getElementById('headerLogoPlate');
   if (logoPlate) logoPlate.classList.toggle('hidden', !showLogo);
+
+  const { day, time, date: activeDate } = getActiveDayAndTime();
+  const overnightState = isOvernightBlackoutActive(getOvernightConfig(), day, time);
+  isOvernightBlackoutRendered = Boolean(isKioskMode && overnightState.active);
+  const overnightOverlay = document.getElementById('overnightOverlay');
+  if (overnightOverlay) {
+    overnightOverlay.classList.toggle('hidden', !isOvernightBlackoutRendered);
+  }
+  const simBadge = document.getElementById('overnightSimBadge');
+  if (simBadge) {
+    simBadge.classList.toggle('hidden', isKioskMode || !overnightState.active);
+    if (overnightState.active) {
+      simBadge.textContent = overnightState.reason === 'override_blackout'
+        ? 'Overnight Blackout (Admin Override)'
+        : 'Overnight Blackout';
+    }
+  }
 
   const ipadFrame = document.getElementById('ipadFrame');
   const unknownCard = document.getElementById('unknownRoomCard');
 
   const urlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
   if (urlKiosk && requestedUrlRoom && roomsList.length && !roomsMap[requestedUrlRoom]) {
+    applyDisplayTheme(null);
     ipadFrame.classList.add('hidden');
     unknownCard.classList.remove('hidden');
     document.getElementById('unknownRoomHeading').textContent = `Room "${requestedUrlRoom}" Not Found`;
     document.getElementById('unknownRoomMessage').textContent =
       `No room with ID "${requestedUrlRoom}" is in the current schedule. This screen will load automatically as soon as it is added.`;
+    updateThemeColorMeta();
     return;
   }
   unknownCard.classList.add('hidden');
   ipadFrame.classList.remove('hidden');
 
   const roomId = document.getElementById('roomSelect').value;
-  const { day, time } = getActiveDayAndTime();
+  const activeRoomTheme = getActiveThemeForRoom(roomId, activeDate);
+  applyDisplayTheme(activeRoomTheme);
+
   const room = roomsMap[roomId];
   if (!room) return;
 
   const dayClasses = scheduleList
-    .filter(item => item.room === roomId && item.day === day)
+    .filter(item => item.room === roomId && item.day === day && isClassVisibleOnDate(item, activeDate))
     .sort((a, b) => a.start.localeCompare(b.start));
 
   const matchingNow = dayClasses.filter(c => time >= c.start && time < c.end);
   const current = matchingNow.find(c => !c.cancelled) || matchingNow[0] || null;
   const next = dayClasses.find(c => c.start > time && !c.cancelled) || null;
 
+  const isForcedUnoccupied = Boolean(room.forceUnoccupied);
   const nowMins = hhmmToMinutes(time);
   const minsUntilNext = next ? (hhmmToMinutes(next.start) - nowMins) : Infinity;
-  const showUpNextHero = !current && next && minsUntilNext > 0 && minsUntilNext <= 30;
+  const showUpNextHero = !isForcedUnoccupied && !current && next && minsUntilNext > 0 && minsUntilNext <= 30;
   const afterNext = showUpNextHero
     ? (dayClasses.find(c => c.id !== next.id && c.start >= next.end && !c.cancelled) || null)
     : next;
@@ -545,14 +971,21 @@ function renderDisplay() {
     null;
   const theme = effectiveAgeId ? getTheme(effectiveAgeId) : FALLBACK_THEME;
 
+  const useThemeBanner = Boolean(activeRoomTheme && activeRoomTheme.overrideAgeBanner);
+  const effectiveBannerBg = useThemeBanner ? activeRoomTheme.bannerBg : theme.bannerBg;
+  const effectiveBannerText = useThemeBanner ? activeRoomTheme.bannerText : theme.bannerText;
+  const effectiveBadgeLabel = (activeRoomTheme && activeRoomTheme.customBadge) ? activeRoomTheme.customBadge : theme.label;
+  const effectiveAccentBg = (activeRoomTheme && activeRoomTheme.accentColor) ? activeRoomTheme.accentColor : theme.bannerBg;
+  const useLightCard = activeRoomTheme ? (activeRoomTheme.cardSurface === 'light') : isLight;
+
   const bannerEl = document.getElementById('ageBanner');
-  bannerEl.className = 'px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300';
-  bannerEl.style.backgroundColor = theme.bannerBg;
-  bannerEl.style.color = theme.bannerText;
-  lastRenderedBannerBg = theme.bannerBg || '#1e293b';
+  bannerEl.className = 'relative overflow-hidden px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300';
+  bannerEl.style.backgroundColor = effectiveBannerBg;
+  bannerEl.style.color = effectiveBannerText;
+  lastRenderedBannerBg = effectiveBannerBg || '#1e293b';
   updateThemeColorMeta();
 
-  document.getElementById('ageBadge').textContent = theme.label;
+  document.getElementById('ageBadge').textContent = effectiveBadgeLabel;
   document.getElementById('roomTitle').textContent = room.name;
   document.getElementById('displayTime').textContent = formatTime12h(time);
   document.getElementById('displayDay').textContent = day || '—';
@@ -569,6 +1002,11 @@ function renderDisplay() {
   const statusIndicator = document.getElementById('statusIndicator');
   const cancelledPill = document.getElementById('cancelledPill');
   const upNextCountdown = document.getElementById('upNextCountdown');
+  const currentClassContent = document.getElementById('currentClassContent');
+  const unoccupiedStateBox = document.getElementById('unoccupiedStateBox');
+  const unoccupiedIconWrap = document.getElementById('unoccupiedIconWrap');
+  const unoccupiedTitle = document.getElementById('unoccupiedTitle');
+  const unoccupiedSubtitle = document.getElementById('unoccupiedSubtitle');
   const currentHeading = document.getElementById('currentClassHeading');
   const currentClassEl = document.getElementById('currentClass');
   const progressWrap = document.getElementById('classProgressWrap');
@@ -576,7 +1014,44 @@ function renderDisplay() {
   const progressBar = document.getElementById('classProgressBar');
   const progressText = document.getElementById('classProgressText');
 
-  if (current && current.cancelled) {
+  const showUnoccupiedState = isForcedUnoccupied || (!current && !showUpNextHero);
+
+  if (showUnoccupiedState) {
+    statusText.textContent = 'Unoccupied';
+    statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-300';
+    if (currentClassContent) currentClassContent.classList.add('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.remove('hidden');
+
+    if (unoccupiedIconWrap) {
+      unoccupiedIconWrap.className = useLightCard
+        ? 'inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-stone-300/80 bg-stone-200/70 text-[#475569]'
+        : 'inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-white/15 bg-white/10 text-slate-200';
+      if (activeRoomTheme && activeRoomTheme.accentColor) {
+        unoccupiedIconWrap.style.backgroundColor = hexToRgba(activeRoomTheme.accentColor, useLightCard ? 0.14 : 0.2);
+        unoccupiedIconWrap.style.borderColor = hexToRgba(activeRoomTheme.accentColor, 0.4);
+        unoccupiedIconWrap.style.color = activeRoomTheme.cardText || (useLightCard ? '#1c1f24' : '#ffffff');
+      } else {
+        unoccupiedIconWrap.style.backgroundColor = '';
+        unoccupiedIconWrap.style.borderColor = '';
+        unoccupiedIconWrap.style.color = '';
+      }
+    }
+    if (unoccupiedTitle) {
+      unoccupiedTitle.className = useLightCard
+        ? 'text-3xl sm:text-5xl font-extrabold tracking-tight text-[#1C1F24]'
+        : 'text-3xl sm:text-5xl font-extrabold tracking-tight text-white';
+      unoccupiedTitle.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
+    }
+    if (unoccupiedSubtitle) {
+      unoccupiedSubtitle.className = useLightCard
+        ? 'text-sm sm:text-base font-medium text-[#5B6270]'
+        : 'text-sm sm:text-base font-medium text-slate-400';
+      unoccupiedSubtitle.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
+      unoccupiedSubtitle.textContent = 'No class in session right now';
+    }
+  } else if (current && current.cancelled) {
+    if (currentClassContent) currentClassContent.classList.remove('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.add('hidden');
     currentHeading.textContent = 'Current Class';
     statusText.textContent = 'Cancelled';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-rose-400';
@@ -584,21 +1059,25 @@ function renderDisplay() {
     upNextCountdown.classList.add('hidden');
     progressWrap.classList.add('hidden');
     currentClassEl.textContent = current.title;
-    currentClassEl.className = isLight
+    currentClassEl.style.color = '';
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-rose-700 line-through mb-3'
       : 'text-2xl sm:text-4xl font-bold text-rose-300 line-through mb-3';
     document.getElementById('currentWindow').textContent = `${formatTime12h(current.start)} – ${formatTime12h(current.end)}`;
     document.getElementById('currentLeader').textContent = current.leader || '—';
   } else if (current) {
+    if (currentClassContent) currentClassContent.classList.remove('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.add('hidden');
     currentHeading.textContent = 'Current Class';
     statusText.textContent = 'In Session';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse';
     cancelledPill.classList.add('hidden');
     upNextCountdown.classList.add('hidden');
     currentClassEl.textContent = current.title;
-    currentClassEl.className = isLight
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-[#1C1F24] mb-3'
       : 'text-2xl sm:text-4xl font-bold text-white mb-3';
+    currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
     document.getElementById('currentWindow').textContent = `${formatTime12h(current.start)} – ${formatTime12h(current.end)}`;
     document.getElementById('currentLeader').textContent = current.leader || '—';
 
@@ -609,16 +1088,19 @@ function renderDisplay() {
     const remainM = Math.max(0, endM - nowMins);
     const pct = Math.round((elapsedM / totalM) * 100);
     progressWrap.classList.remove('hidden');
-    progressTrack.className = isLight
+    progressTrack.className = useLightCard
       ? 'w-full h-3 rounded-full bg-[#E7E3DC] overflow-hidden'
       : 'w-full h-3 rounded-full bg-slate-700/80 overflow-hidden';
     progressBar.style.width = `${pct}%`;
-    progressBar.style.backgroundColor = theme.bannerBg;
-    progressText.className = isLight
+    progressBar.style.backgroundColor = effectiveAccentBg;
+    progressText.className = useLightCard
       ? 'text-xs sm:text-sm font-semibold text-[#5B6270] tabular-nums'
       : 'text-xs sm:text-sm font-semibold text-slate-400 tabular-nums';
+    progressText.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
     progressText.textContent = remainM <= 5 ? 'Ending soon' : `${remainM} min left`;
-  } else if (showUpNextHero) {
+  } else {
+    if (currentClassContent) currentClassContent.classList.remove('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.add('hidden');
     currentHeading.textContent = 'Starting Soon';
     statusText.textContent = 'Up Next';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-amber-300 animate-pulse';
@@ -627,24 +1109,12 @@ function renderDisplay() {
     upNextCountdown.classList.remove('hidden');
     progressWrap.classList.add('hidden');
     currentClassEl.textContent = next.title;
-    currentClassEl.className = isLight
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-[#1C1F24] mb-3'
       : 'text-2xl sm:text-4xl font-bold text-white mb-3';
+    currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
     document.getElementById('currentWindow').textContent = `${formatTime12h(next.start)} – ${formatTime12h(next.end)}`;
     document.getElementById('currentLeader').textContent = next.leader || '—';
-  } else {
-    currentHeading.textContent = 'Current Class';
-    statusText.textContent = 'Room Open';
-    statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-300';
-    cancelledPill.classList.add('hidden');
-    upNextCountdown.classList.add('hidden');
-    progressWrap.classList.add('hidden');
-    currentClassEl.textContent = 'No Class Scheduled Right Now';
-    currentClassEl.className = isLight
-      ? 'text-2xl sm:text-4xl font-bold text-[#5B6270] mb-3'
-      : 'text-2xl sm:text-4xl font-bold text-slate-300 mb-3';
-    document.getElementById('currentWindow').textContent = 'Open / Available';
-    document.getElementById('currentLeader').textContent = '—';
   }
 
   if (afterNext) {
@@ -660,8 +1130,13 @@ function renderDisplay() {
 function renderScheduleTable() {
   const tbody = document.getElementById('scheduleTableBody');
   tbody.replaceChildren();
-  document.getElementById('tableCount').textContent = `${scheduleList.length} rows`;
-  scheduleList.forEach(item => {
+  const today = getChurchTodayStr();
+  const activeRows = scheduleList.filter(item => !isClassArchived(item, today));
+  const archivedCount = scheduleList.length - activeRows.length;
+  document.getElementById('tableCount').textContent = archivedCount > 0
+    ? `${activeRows.length} active (${archivedCount} archived)`
+    : `${activeRows.length} rows`;
+  activeRows.forEach(item => {
     const room = item.room ? (roomsMap[item.room] || { name: `Room ${item.room}` }) : { name: 'Unassigned' };
     const theme = getTheme(item.ageGroupId);
     const tr = el('tr', { className: 'hover:bg-slate-800/40' }, [
@@ -675,6 +1150,7 @@ function renderScheduleTable() {
       ]),
       el('td', { className: 'px-4 py-3', text: item.day }),
       el('td', { className: 'px-4 py-3 whitespace-nowrap', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` }),
+      el('td', { className: 'px-4 py-3 whitespace-nowrap text-xs text-slate-400', text: formatClassDateRange(item) }),
       el('td', { className: 'px-4 py-3 font-medium text-slate-100', text: item.title }),
       el('td', { className: 'px-4 py-3', text: item.leader || '—' })
     ]);
@@ -703,6 +1179,7 @@ function showAdminToast(msg, opts = {}) {
 }
 
 let activeAdminSubTab = 'rooms';
+let activeClassListTab = 'active';
 let ageGroupsWithUsage = [];
 let curatedPalette = [
   { name: 'Indigo', hex: '#4338ca' },
@@ -718,7 +1195,82 @@ let curatedPalette = [
 ];
 let agPreviewLight = false;
 let activeSwapClassId = null;
+let activeArchiveClassId = null;
+let activeUnarchiveClassId = null;
+let activeRecoveryUserId = null;
+let activeResetToken = null;
 let pendingDeleteAgeGroupId = null;
+let adminUsersCache = [];
+let smtpConfigured = false;
+let emailProvider = null;
+let resetTtlMinutes = 60;
+let lastCreatedUserHandoff = '';
+let createEndDateManuallyEdited = false;
+
+function generateStrongTempPassword() {
+  const words = [
+    'Cedar', 'River', 'Olive', 'Grace', 'Harbor', 'Maple',
+    'Summit', 'Creek', 'Meadow', 'Anchor', 'Beacon', 'Valley',
+    'Timber', 'Bridge', 'Garden', 'Brook', 'Pine', 'Stone'
+  ];
+  const symbols = ['!', '#', '@', '$', '%', '&'];
+  const buf = new Uint32Array(4);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < 4; i++) buf[i] = Math.floor(Math.random() * 1e9);
+  }
+  const w1 = words[buf[0] % words.length];
+  let w2 = words[buf[1] % words.length];
+  if (w2 === w1) w2 = words[(buf[1] + 1) % words.length];
+  const digits = String(1000 + (buf[2] % 9000));
+  const sym = symbols[buf[3] % symbols.length];
+  return `${w1}-${w2}-${digits}${sym}`;
+}
+
+function syncCreateClassDateDefaults(force = false) {
+  const startEl = document.getElementById('newClassStartDate');
+  const endEl = document.getElementById('newClassEndDate');
+  const contEl = document.getElementById('newClassContinuous');
+  const dayEl = document.getElementById('newClassDay');
+  if (!startEl || !endEl || !contEl || !dayEl) return;
+
+  const today = getChurchTodayStr();
+  if (force || !startEl.value) {
+    startEl.value = today;
+  }
+  if (force) {
+    createEndDateManuallyEdited = false;
+    contEl.checked = false;
+  }
+  if (contEl.checked) {
+    endEl.value = '';
+    endEl.disabled = true;
+  } else {
+    endEl.disabled = false;
+    if (force || !createEndDateManuallyEdited || !endEl.value) {
+      endEl.value = computeDefaultEndDate(startEl.value || today, dayEl.value || 'Sunday');
+    }
+  }
+}
+
+function resetNoAutofillInputs(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-no-autofill]').forEach(inp => {
+    inp.value = '';
+    inp.setAttribute('readonly', 'readonly');
+  });
+}
+
+function setupNoAutofillGuards() {
+  document.querySelectorAll('[data-no-autofill]').forEach(inp => {
+    const unlockInput = () => {
+      if (inp.hasAttribute('readonly')) inp.removeAttribute('readonly');
+    };
+    inp.addEventListener('focus', unlockInput);
+    inp.addEventListener('pointerdown', unlockInput);
+  });
+}
 
 function hexToLuminance(hex) {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || '').trim());
@@ -746,12 +1298,14 @@ function switchAdminSubTab(subTab) {
   activeAdminSubTab = subTab;
   document.getElementById('adminSubRooms').classList.toggle('hidden', subTab !== 'rooms');
   document.getElementById('adminSubClasses').classList.toggle('hidden', subTab !== 'classes');
+  document.getElementById('adminSubThemes').classList.toggle('hidden', subTab !== 'themes');
   document.getElementById('adminSubAgeGroups').classList.toggle('hidden', subTab !== 'agegroups');
   document.getElementById('adminSubSettings').classList.toggle('hidden', subTab !== 'settings');
 
   const map = {
     rooms: 'subTabRooms',
     classes: 'subTabClasses',
+    themes: 'subTabThemes',
     agegroups: 'subTabAgeGroups',
     settings: 'subTabSettings'
   };
@@ -764,8 +1318,11 @@ function switchAdminSubTab(subTab) {
   }
 
   if (subTab === 'agegroups') fetchAgeGroupsDetailed();
+  if (subTab === 'classes') syncCreateClassDateDefaults(false);
+  if (subTab === 'themes') fetchThemesDetailed();
   if (subTab === 'settings') {
     renderSettingsControls();
+    resetNoAutofillInputs(document.getElementById('createUserForm'));
     fetchAdminUsers();
     fetchAuditLog();
   }
@@ -791,6 +1348,103 @@ function renderSettingsControls() {
   }
   const logoChk = document.getElementById('showLogoCheck');
   if (logoChk) logoChk.checked = appSettings.showLogo !== false;
+  renderOvernightControls();
+}
+
+function updateOvernightLiveStatusUI() {
+  const badge = document.getElementById('overnightLiveStatusBadge');
+  const info = document.getElementById('overnightOverrideInfo');
+  const resumeBtn = document.getElementById('overnightResumeBtn');
+  if (!badge || !info || !resumeBtn) return;
+
+  const cfg = getOvernightConfig();
+  const live = getLiveChurchDayAndTime();
+  const state = isOvernightBlackoutActive(cfg, live.day, live.time);
+  const overrideActive = state.reason === 'override_awake' || state.reason === 'override_blackout';
+
+  resumeBtn.classList.toggle('hidden', !overrideActive);
+  if (overrideActive) {
+    const untilTxt = cfg.overrideUntil ? `until ${formatTimestampShort(cfg.overrideUntil)}` : 'until cleared';
+    if (state.reason === 'override_awake') {
+      badge.textContent = 'Override: Screens Awake';
+      badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+      info.textContent = `Admin override active — all screens kept awake ${untilTxt}.`;
+    } else {
+      badge.textContent = 'Override: Screens Blanked';
+      badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/20 text-amber-300 border-amber-500/40';
+      info.textContent = `Admin override active — all kiosk screens blanked ${untilTxt}.`;
+    }
+  } else if (!cfg.enabled) {
+    badge.textContent = 'Schedule Off';
+    badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700';
+    info.textContent = 'Overnight schedule is off. Use immediate override anytime to wake or blank screens.';
+  } else if (state.active) {
+    badge.textContent = 'Blackout Active Now';
+    badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/20 text-amber-300 border-amber-500/40';
+    info.textContent = `Following weekly schedule (${live.day} ${formatTime12h(live.time)}). Kiosk screens are currently black.`;
+  } else {
+    badge.textContent = 'Screens Awake (Scheduled)';
+    badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+    info.textContent = `Following weekly schedule (${live.day} ${formatTime12h(live.time)}). Kiosk screens are currently displaying.`;
+  }
+}
+
+function renderOvernightControls() {
+  const cfg = getOvernightConfig();
+  const enabledCheck = document.getElementById('overnightEnabledCheck');
+  if (enabledCheck) enabledCheck.checked = Boolean(cfg.enabled);
+
+  const tbody = document.getElementById('overnightDaysBody');
+  if (tbody) {
+    tbody.replaceChildren();
+    DAYS_OF_WEEK.forEach(day => {
+      const entry = cfg.days[day] || DEFAULT_OVERNIGHT_DAYS[day];
+      const chk = el('input', {
+        type: 'checkbox',
+        'data-overnight-day-enabled': day,
+        className: 'accent-indigo-500'
+      });
+      chk.checked = Boolean(entry.enabled);
+
+      const startInput = el('input', {
+        type: 'time',
+        value: entry.start,
+        'data-overnight-day-start': day,
+        className: 'bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40'
+      });
+      const endInput = el('input', {
+        type: 'time',
+        value: entry.end,
+        'data-overnight-day-end': day,
+        className: 'bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40'
+      });
+      if (!entry.enabled) {
+        startInput.disabled = true;
+        endInput.disabled = true;
+      }
+
+      const windowSpan = el('span', {
+        'data-overnight-day-window': day,
+        className: entry.enabled ? 'text-xs text-slate-300 font-medium' : 'text-xs text-slate-500',
+        text: formatOvernightWindowLabel(day, entry.enabled, entry.start, entry.end)
+      });
+
+      tbody.appendChild(
+        el('tr', { className: 'hover:bg-slate-800/35' }, [
+          el('td', { className: 'px-3 py-2.5 whitespace-nowrap' }, [
+            el('label', { className: 'inline-flex items-center gap-2 font-semibold text-white cursor-pointer' }, [
+              chk,
+              el('span', { text: day })
+            ])
+          ]),
+          el('td', { className: 'px-3 py-2 whitespace-nowrap' }, [startInput]),
+          el('td', { className: 'px-3 py-2 whitespace-nowrap' }, [endInput]),
+          el('td', { className: 'px-3 py-2.5 whitespace-nowrap' }, [windowSpan])
+        ])
+      );
+    });
+  }
+  updateOvernightLiveStatusUI();
 }
 
 function renderAgeGroupPreview() {
@@ -966,6 +1620,7 @@ function renderAgeGroupsTable() {
 function openSwapModal(classId) {
   const item = scheduleList.find(c => c.id === classId);
   if (!item) return;
+  const today = getChurchTodayStr();
   activeSwapClassId = classId;
   document.getElementById('swapError').classList.add('hidden');
   document.getElementById('swapClassSummary').textContent =
@@ -976,7 +1631,7 @@ function openSwapModal(classId) {
   roomsList.forEach(r => {
     if (r.id === item.room) return;
     const busy = scheduleList.find(
-      c => c.id !== item.id && !c.cancelled && c.room === r.id && c.day === item.day && c.start < item.end && c.end > item.start
+      c => c.id !== item.id && !c.cancelled && !isClassArchived(c, today) && c.room === r.id && c.day === item.day && c.start < item.end && c.end > item.start && dateRangesOverlap(c.startDate, c.endDate, item.startDate, item.endDate)
     );
     const status = busy ? `Busy: ${busy.title}` : 'Free';
     roomSel.appendChild(el('option', { value: r.id, text: `${r.name} (${status})` }));
@@ -984,7 +1639,7 @@ function openSwapModal(classId) {
 
   const exSel = document.getElementById('swapExchangeClassSelect');
   exSel.replaceChildren();
-  scheduleList.filter(c => c.id !== item.id && c.room !== item.room).forEach(c => {
+  scheduleList.filter(c => c.id !== item.id && !isClassArchived(c, today) && c.room !== item.room).forEach(c => {
     exSel.appendChild(el('option', {
       value: String(c.id),
       text: `${c.room ? `Room ${c.room}` : 'Unassigned'} — ${c.title} (${c.day} ${formatTime12h(c.start)})`
@@ -995,6 +1650,114 @@ function openSwapModal(classId) {
   document.getElementById('swapTargetRoomWrap').classList.remove('hidden');
   document.getElementById('swapExchangeWrap').classList.add('hidden');
   document.getElementById('swapModal').classList.remove('hidden');
+}
+
+function openArchiveModal(classId) {
+  const item = scheduleList.find(c => c.id === classId);
+  if (!item) return;
+  activeArchiveClassId = classId;
+  document.getElementById('archiveClassError').classList.add('hidden');
+  document.getElementById('archiveClassSummary').textContent =
+    `${item.title} · ${item.room ? `Room ${item.room}` : 'Unassigned'} · ${item.day} ${formatTime12h(item.start)}–${formatTime12h(item.end)}`;
+  document.getElementById('archiveEndDateInput').value = getChurchTodayStr();
+  document.getElementById('archiveClassModal').classList.remove('hidden');
+}
+
+function openUnarchiveModal(classId) {
+  const item = scheduleList.find(c => c.id === classId);
+  if (!item) return;
+  activeUnarchiveClassId = classId;
+  const today = getChurchTodayStr();
+  document.getElementById('unarchiveClassError').classList.add('hidden');
+  document.getElementById('unarchiveClassSummary').textContent =
+    `${item.title} · ${item.room ? `Room ${item.room}` : 'Unassigned'} · ${item.day} ${formatTime12h(item.start)}–${formatTime12h(item.end)}`;
+  const contCheck = document.getElementById('unarchiveContinuousCheck');
+  const endInput = document.getElementById('unarchiveEndDateInput');
+  contCheck.checked = false;
+  endInput.disabled = false;
+  endInput.value = (item.endDate && item.endDate >= today)
+    ? item.endDate
+    : computeDefaultEndDate(today, item.day);
+  document.getElementById('unarchiveClassModal').classList.remove('hidden');
+}
+
+function openRecoveryLinkModal(userId) {
+  const u = adminUsersCache.find(item => item.id === userId);
+  if (!u) return;
+  activeRecoveryUserId = userId;
+  document.getElementById('recoveryError').classList.add('hidden');
+  document.getElementById('recoveryResultBox').classList.add('hidden');
+  document.getElementById('recoveryUserSummary').textContent =
+    `${u.displayName} (@${u.username}) · ${u.role === 'super_admin' ? 'Super Admin' : 'Admin'}`;
+  document.getElementById('recoveryTtlText').textContent = String(resetTtlMinutes || 60);
+
+  const lockNotice = document.getElementById('recoveryLockoutNotice');
+  if (u.isLockedOut) {
+    const mins = Math.max(1, Math.ceil((u.retryAfterSeconds || 60) / 60));
+    lockNotice.textContent = `Account is currently locked out (${mins} min remaining after ${u.failedAttempts || 0} failed attempts). Generating a recovery link will unlock it immediately.`;
+    lockNotice.classList.remove('hidden');
+  } else {
+    lockNotice.classList.add('hidden');
+  }
+
+  const emailInput = document.getElementById('recoveryEmailInput');
+  emailInput.value = u.email || '';
+
+  const sendCheck = document.getElementById('recoverySendEmailCheck');
+  const sendLabel = document.getElementById('recoverySendEmailLabel');
+  if (smtpConfigured) {
+    sendCheck.checked = Boolean(u.email);
+    const viaLabel = emailProvider === 'resend' ? 'Resend email' : 'SMTP email';
+    sendLabel.textContent = `Send one-time recovery link via ${viaLabel}`;
+  } else {
+    sendCheck.checked = false;
+    sendLabel.textContent = 'Send via email (not configured in .env — link will be copyable)';
+  }
+
+  document.getElementById('recoverySubmitBtn').textContent = u.isLockedOut
+    ? 'Unlock & Generate Recovery Link'
+    : 'Generate Recovery Link';
+  document.getElementById('recoveryLinkModal').classList.remove('hidden');
+}
+
+async function startPasswordRecoveryFlow(token) {
+  activeResetToken = token;
+  document.getElementById('viewDisplay').classList.add('hidden');
+  document.getElementById('viewUpload').classList.add('hidden');
+  document.getElementById('viewAdmin').classList.add('hidden');
+  document.getElementById('viewLogin').classList.add('hidden');
+  document.getElementById('simulatorControls').classList.add('hidden');
+  document.getElementById('viewResetPassword').classList.remove('hidden');
+
+  const subtitle = document.getElementById('resetTokenSubtitle');
+  const invalidBox = document.getElementById('resetTokenInvalidBox');
+  const invalidMsg = document.getElementById('resetTokenInvalidMsg');
+  const form = document.getElementById('completeResetForm');
+  const errEl = document.getElementById('completeResetError');
+
+  subtitle.textContent = 'Validating your one-time recovery link...';
+  invalidBox.classList.add('hidden');
+  form.classList.add('hidden');
+  errEl.classList.add('hidden');
+
+  try {
+    const res = await fetch(`/api/auth/reset-token/${encodeURIComponent(token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.valid) {
+      subtitle.textContent = 'Recovery link unavailable';
+      invalidMsg.textContent = data.error || 'This recovery link is invalid or has expired.';
+      invalidBox.classList.remove('hidden');
+      return;
+    }
+    subtitle.textContent = `Account: ${data.displayName} (@${data.username}). Choose a new password to complete recovery.`;
+    document.getElementById('resetNewPwdInput').value = '';
+    document.getElementById('resetConfirmPwdInput').value = '';
+    form.classList.remove('hidden');
+  } catch (err) {
+    subtitle.textContent = 'Could not validate recovery link';
+    invalidMsg.textContent = 'Network error while validating recovery link. Please try again.';
+    invalidBox.classList.remove('hidden');
+  }
 }
 
 function openDeleteAgeModal(groupId, classCount, roomCount) {
@@ -1011,22 +1774,74 @@ function openDeleteAgeModal(groupId, classCount, roomCount) {
   document.getElementById('deleteAgeModal').classList.remove('hidden');
 }
 
+const selectedAdminRoomIds = new Set();
+
+function updateRoomOccupancyBar() {
+  for (const rid of [...selectedAdminRoomIds]) {
+    if (!roomsMap[rid]) selectedAdminRoomIds.delete(rid);
+  }
+  const total = roomsList.length;
+  const unoccCount = roomsList.filter(r => r.forceUnoccupied).length;
+  const selCount = selectedAdminRoomIds.size;
+
+  const roomsCountBadge = document.getElementById('configuredRoomsCountBadge');
+  if (roomsCountBadge) {
+    roomsCountBadge.textContent = `${total} room${total === 1 ? '' : 's'}`;
+  }
+
+  const countBadge = document.getElementById('unoccupiedCountBadge');
+  if (countBadge) {
+    countBadge.textContent = `${unoccCount} of ${total} Forced Unoccupied`;
+    countBadge.className = unoccCount > 0
+      ? 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40'
+      : 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700';
+  }
+  const selText = document.getElementById('selectedRoomsCountText');
+  if (selText) selText.textContent = selCount > 0 ? `${selCount} selected` : '';
+
+  const clearBtn = document.getElementById('clearSelectedRoomsBtn');
+  if (clearBtn) clearBtn.classList.toggle('hidden', selCount === 0);
+
+  const markSelBtn = document.getElementById('markSelectedUnoccupiedBtn');
+  const resumeSelBtn = document.getElementById('resumeSelectedRoomsBtn');
+  if (markSelBtn) markSelBtn.disabled = selCount === 0;
+  if (resumeSelBtn) resumeSelBtn.disabled = selCount === 0;
+
+  const resumeAllBtn = document.getElementById('resumeAllRoomsBtn');
+  if (resumeAllBtn) {
+    resumeAllBtn.className = unoccCount > 0
+      ? 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition'
+      : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-emerald-600/30 text-slate-200 hover:text-emerald-200 border border-slate-700 transition';
+  }
+}
+
 function renderAdminPanel() {
   const query = (document.getElementById('adminSearch').value || '').trim().toLowerCase();
   const grid = document.getElementById('adminRoomsGrid');
   grid.replaceChildren();
+  updateRoomOccupancyBar();
 
+  const today = getChurchTodayStr();
   roomsList.forEach(room => {
     const id = room.id;
     if (query && !id.toLowerCase().includes(query) && !room.name.toLowerCase().includes(query)) return;
     const displayTheme = getTheme(room.overrideAgeGroupId || room.defaultAgeGroupId);
-    const classCount = scheduleList.filter(c => c.room === id).length;
+    const classCount = scheduleList.filter(c => c.room === id && !isClassArchived(c, today)).length;
+    const isUnocc = Boolean(room.forceUnoccupied);
+
+    const selectCheck = el('input', {
+      type: 'checkbox',
+      'data-select-room': id,
+      title: `Select ${room.name} for bulk occupancy action`,
+      className: 'accent-indigo-500 shrink-0 cursor-pointer'
+    });
+    selectCheck.checked = selectedAdminRoomIds.has(id);
 
     const nameInput = el('input', {
       type: 'text',
       'data-name-room': id,
       value: room.name,
-      className: 'flex-1 min-w-[140px] bg-slate-800/70 text-white font-bold text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+      className: 'flex-1 min-w-[130px] bg-slate-800/70 text-white font-bold text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
     });
 
     const ageSelect = el('select', {
@@ -1049,14 +1864,37 @@ function renderAdminPanel() {
       className: 'w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
     });
 
-    const card = el('div', { className: 'rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4' }, [
+    const headerMetaNodes = [
+      selectCheck,
+      el('span', { className: 'w-3 h-3 rounded-full shrink-0', style: { backgroundColor: displayTheme.bannerBg } }),
+      nameInput,
+      el('span', { className: 'text-xs text-slate-400 shrink-0', text: `${classCount} cls` })
+    ];
+    if (isUnocc) {
+      headerMetaNodes.push(
+        el('span', {
+          className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0',
+          text: 'Unoccupied'
+        })
+      );
+    }
+
+    const card = el('div', {
+      className: isUnocc
+        ? 'rounded-2xl bg-slate-900 border border-amber-500/45 p-5 space-y-4'
+        : 'rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4'
+    }, [
       el('div', { className: 'flex flex-wrap items-center justify-between gap-2' }, [
-        el('div', { className: 'flex items-center gap-2 flex-1 min-w-0' }, [
-          el('span', { className: 'w-3 h-3 rounded-full shrink-0', style: { backgroundColor: displayTheme.bannerBg } }),
-          nameInput,
-          el('span', { className: 'text-xs text-slate-400 shrink-0', text: `${classCount} cls` })
-        ]),
-        el('div', { className: 'flex items-center gap-1.5' }, [
+        el('div', { className: 'flex items-center gap-2 flex-1 min-w-0' }, headerMetaNodes),
+        el('div', { className: 'flex flex-wrap items-center gap-1.5' }, [
+          el('button', {
+            type: 'button',
+            'data-toggle-unoccupied': id,
+            className: isUnocc
+              ? 'text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition'
+              : 'text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition',
+            text: isUnocc ? 'Resume' : 'Unoccupied'
+          }),
           el('button', {
             type: 'button',
             'data-copy-link': id,
@@ -1091,64 +1929,66 @@ function renderAdminPanel() {
     grid.appendChild(card);
   });
 
+  const activeCount = scheduleList.filter(c => !isClassArchived(c, today)).length;
+  const archivedCount = scheduleList.length - activeCount;
+  const activeTabBtn = document.getElementById('classViewActiveBtn');
+  const archivedTabBtn = document.getElementById('classViewArchivedBtn');
+  if (activeTabBtn && archivedTabBtn) {
+    activeTabBtn.textContent = `Active (${activeCount})`;
+    archivedTabBtn.textContent = `Archived (${archivedCount})`;
+    activeTabBtn.className = activeClassListTab === 'active'
+      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition'
+      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
+    archivedTabBtn.className = activeClassListTab === 'archived'
+      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-amber-600 text-white transition'
+      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
+  }
+
   const roomFilter = document.getElementById('adminRoomFilter').value;
   const ageFilterEl = document.getElementById('adminAgeFilter');
   const ageFilter = ageFilterEl ? ageFilterEl.value : 'ALL';
   const tbody = document.getElementById('adminClassesBody');
   tbody.replaceChildren();
-  scheduleList
-    .filter(item => {
-      if (roomFilter === 'UNASSIGNED' && item.room) return false;
-      if (roomFilter !== 'ALL' && roomFilter !== 'UNASSIGNED' && item.room !== roomFilter) return false;
-      if (ageFilter !== 'ALL' && item.ageGroupId !== ageFilter) return false;
-      return true;
-    })
-    .forEach(item => {
-      const roomSelectInline = el('select', {
-        'data-edit-room': String(item.id),
-        className: 'bg-slate-800/80 text-white text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
-      }, [
-        el('option', { value: '', text: 'Unassigned', selected: !item.room }),
-        ...roomsList.map(r => el('option', { value: r.id, text: r.id, selected: item.room === r.id }))
-      ]);
+  const visibleClasses = scheduleList.filter(item => {
+    const itemArchived = isClassArchived(item, today);
+    if (activeClassListTab === 'active' && itemArchived) return false;
+    if (activeClassListTab === 'archived' && !itemArchived) return false;
+    if (roomFilter === 'UNASSIGNED' && item.room) return false;
+    if (roomFilter !== 'ALL' && roomFilter !== 'UNASSIGNED' && item.room !== roomFilter) return false;
+    if (ageFilter !== 'ALL' && item.ageGroupId !== ageFilter) return false;
+    return true;
+  });
 
-      const classAgeSelect = el('select', {
-        'data-edit-age': String(item.id),
-        className: 'bg-slate-800/80 text-slate-100 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
-      }, ageGroups.map(ag => el('option', {
-        value: ag.id,
-        text: ag.label,
-        selected: item.ageGroupId === ag.id
-      })));
+  if (!visibleClasses.length) {
+    tbody.appendChild(el('tr', {}, [
+      el('td', {
+        colspan: '7',
+        className: 'px-4 py-6 text-center text-xs text-slate-500',
+        text: activeClassListTab === 'archived'
+          ? 'No archived classes match the current filter.'
+          : 'No active classes match the current filter.'
+      })
+    ]));
+    renderSettingsControls();
+    return;
+  }
 
-      const titleInput = el('input', {
-        type: 'text',
-        'data-edit-title': String(item.id),
-        value: item.title,
-        className: `w-full min-w-[150px] bg-slate-800/80 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${item.cancelled ? 'line-through text-rose-300' : 'text-white'}`
-      });
+  visibleClasses.forEach(item => {
+    const itemArchived = isClassArchived(item, today);
+    const isFuture = !itemArchived && item.startDate && item.startDate > today;
 
-      const leaderInput = el('input', {
-        type: 'text',
-        'data-edit-leader': String(item.id),
-        value: item.leader || '',
-        className: 'w-full min-w-[120px] bg-slate-800/80 text-slate-200 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
-      });
+    if (itemArchived) {
+      const theme = getTheme(item.ageGroupId);
+      const statusBadge = item.archived
+        ? el('span', { className: 'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300', text: 'Archived' })
+        : el('span', { className: 'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-700 text-slate-300', text: 'Ended' });
 
-      const swapBtn = el('button', {
+      const restoreBtn = el('button', {
         type: 'button',
-        'data-open-swap': String(item.id),
-        className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border border-slate-700 transition',
-        text: 'Swap'
+        'data-open-unarchive': String(item.id),
+        className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 transition',
+        text: 'Restore'
       });
-
-      const cancelBtn = el('button', {
-        type: 'button',
-        'data-toggle-cancel': String(item.id),
-        className: `px-2.5 py-1 rounded-lg text-xs font-semibold transition ${item.cancelled ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30' : 'bg-rose-600/20 text-rose-300 border border-rose-500/40 hover:bg-rose-600/30'}`,
-        text: item.cancelled ? 'Restore' : 'Cancel'
-      });
-
       const delBtn = el('button', {
         type: 'button',
         'data-delete-class': String(item.id),
@@ -1156,21 +1996,157 @@ function renderAdminPanel() {
         text: 'Del'
       });
 
-      const tr = el('tr', { className: item.cancelled ? 'bg-rose-950/20' : 'hover:bg-slate-800/40' }, [
-        el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [roomSelectInline]),
-        el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [classAgeSelect]),
-        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs' }, [
-          el('div', { className: 'font-medium text-slate-200', text: item.day }),
-          el('div', { className: 'text-slate-400', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` })
+      const tr = el('tr', { className: 'bg-slate-900/60 text-slate-400 hover:bg-slate-800/40' }, [
+        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs font-medium text-slate-300', text: item.room || 'Unassigned' }),
+        el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [
+          el('span', {
+            className: 'px-2 py-0.5 rounded-full text-xs font-semibold opacity-80',
+            style: { backgroundColor: theme.badgeBg, color: theme.badgeText },
+            text: theme.label
+          })
         ]),
-        el('td', { className: 'px-3 py-3' }, [titleInput]),
-        el('td', { className: 'px-3 py-3' }, [leaderInput]),
+        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs' }, [
+          el('div', { className: 'font-medium text-slate-300', text: item.day }),
+          el('div', { className: 'text-slate-500', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` })
+        ]),
+        el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs space-y-1' }, [
+          el('div', { className: 'text-slate-300', text: formatClassDateRange(item) }),
+          el('div', {}, [statusBadge])
+        ]),
+        el('td', { className: 'px-3 py-3 font-medium text-slate-200', text: item.title }),
+        el('td', { className: 'px-3 py-3 text-slate-400', text: item.leader || '—' }),
         el('td', { className: 'px-3 py-3 text-right whitespace-nowrap' }, [
-          el('div', { className: 'inline-flex items-center gap-1' }, [swapBtn, cancelBtn, delBtn])
+          el('div', { className: 'inline-flex items-center gap-1' }, [restoreBtn, delBtn])
         ])
       ]);
       tbody.appendChild(tr);
+      return;
+    }
+
+    const roomSelectInline = el('select', {
+      'data-edit-room': String(item.id),
+      className: 'bg-slate-800/80 text-white text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    }, [
+      el('option', { value: '', text: 'Unassigned', selected: !item.room }),
+      ...roomsList.map(r => el('option', { value: r.id, text: r.id, selected: item.room === r.id }))
+    ]);
+
+    const classAgeSelect = el('select', {
+      'data-edit-age': String(item.id),
+      className: 'bg-slate-800/80 text-slate-100 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    }, ageGroups.map(ag => el('option', {
+      value: ag.id,
+      text: ag.label,
+      selected: item.ageGroupId === ag.id
+    })));
+
+    const isContinuous = !item.endDate;
+    const startDateInput = el('input', {
+      type: 'date',
+      'data-edit-start-date': String(item.id),
+      value: item.startDate || '',
+      title: 'Start Date',
+      className: 'bg-slate-800/80 text-slate-200 text-xs rounded px-1.5 py-0.5 border border-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500'
     });
+    const endDateInput = el('input', {
+      type: 'date',
+      'data-edit-end-date': String(item.id),
+      value: item.endDate || '',
+      title: 'End Date',
+      className: 'bg-slate-800/80 text-slate-200 text-xs rounded px-1.5 py-0.5 border border-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-40'
+    });
+    if (isContinuous) endDateInput.disabled = true;
+
+    const contCheckbox = el('input', {
+      type: 'checkbox',
+      'data-edit-continuous': String(item.id),
+      className: 'accent-indigo-500'
+    });
+    contCheckbox.checked = isContinuous;
+
+    const dateCellChildren = [
+      el('div', { className: 'flex items-center gap-1' }, [
+        el('span', { className: 'text-[10px] text-slate-500 w-7', text: 'Start' }),
+        startDateInput
+      ]),
+      el('div', { className: 'flex items-center gap-1' }, [
+        el('span', { className: 'text-[10px] text-slate-500 w-7', text: 'End' }),
+        endDateInput
+      ]),
+      el('label', { className: 'inline-flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer' }, [
+        contCheckbox,
+        el('span', { text: 'Continuous' })
+      ])
+    ];
+    if (isFuture) {
+      dateCellChildren.push(
+        el('div', {}, [
+          el('span', {
+            className: 'inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300',
+            text: `Starts ${formatDateShort(item.startDate)}`
+          })
+        ])
+      );
+    }
+
+    const titleInput = el('input', {
+      type: 'text',
+      'data-edit-title': String(item.id),
+      value: item.title,
+      className: `w-full min-w-[140px] bg-slate-800/80 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 ${item.cancelled ? 'line-through text-rose-300' : 'text-white'}`
+    });
+
+    const leaderInput = el('input', {
+      type: 'text',
+      'data-edit-leader': String(item.id),
+      value: item.leader || '',
+      className: 'w-full min-w-[110px] bg-slate-800/80 text-slate-200 text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    });
+
+    const swapBtn = el('button', {
+      type: 'button',
+      'data-open-swap': String(item.id),
+      className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border border-slate-700 transition',
+      text: 'Swap'
+    });
+
+    const cancelBtn = el('button', {
+      type: 'button',
+      'data-toggle-cancel': String(item.id),
+      className: `px-2 py-1 rounded-lg text-xs font-semibold transition ${item.cancelled ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30' : 'bg-rose-600/20 text-rose-300 border border-rose-500/40 hover:bg-rose-600/30'}`,
+      text: item.cancelled ? 'Uncancel' : 'Cancel'
+    });
+
+    const archiveBtn = el('button', {
+      type: 'button',
+      'data-open-archive': String(item.id),
+      className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition',
+      text: 'Archive'
+    });
+
+    const delBtn = el('button', {
+      type: 'button',
+      'data-delete-class': String(item.id),
+      className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-400 hover:text-rose-200 border border-slate-700 transition',
+      text: 'Del'
+    });
+
+    const tr = el('tr', { className: item.cancelled ? 'bg-rose-950/20' : 'hover:bg-slate-800/40' }, [
+      el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [roomSelectInline]),
+      el('td', { className: 'px-3 py-3 whitespace-nowrap' }, [classAgeSelect]),
+      el('td', { className: 'px-3 py-3 whitespace-nowrap text-xs' }, [
+        el('div', { className: 'font-medium text-slate-200', text: item.day }),
+        el('div', { className: 'text-slate-400', text: `${formatTime12h(item.start)} – ${formatTime12h(item.end)}` })
+      ]),
+      el('td', { className: 'px-3 py-2.5 whitespace-nowrap space-y-1' }, dateCellChildren),
+      el('td', { className: 'px-3 py-3' }, [titleInput]),
+      el('td', { className: 'px-3 py-3' }, [leaderInput]),
+      el('td', { className: 'px-3 py-3 text-right whitespace-nowrap' }, [
+        el('div', { className: 'inline-flex items-center gap-1' }, [swapBtn, cancelBtn, archiveBtn, delBtn])
+      ])
+    ]);
+    tbody.appendChild(tr);
+  });
 
   renderSettingsControls();
 }
@@ -1186,38 +2162,106 @@ async function fetchAdminUsers() {
     const res = await apiFetch('/api/users');
     if (!res.ok) return;
     const data = await res.json();
+    smtpConfigured = Boolean(data.smtpConfigured);
+    emailProvider = data.emailProvider || null;
+    resetTtlMinutes = Number(data.resetTtlMinutes || 60);
+    const smtpBadge = document.getElementById('smtpStatusBadge');
+    if (smtpBadge) {
+      if (smtpConfigured) {
+        smtpBadge.textContent = emailProvider === 'resend' ? 'Email: Resend Ready' : 'Email: SMTP Ready';
+      } else {
+        smtpBadge.textContent = 'Email Not Configured · Copyable Links Only';
+      }
+      smtpBadge.className = smtpConfigured
+        ? 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+        : 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30';
+    }
     renderUsersTable(data.users || []);
   } catch (err) {}
 }
 
 function renderUsersTable(users) {
+  adminUsersCache = users || [];
+  const countBadge = document.getElementById('adminUsersCountBadge');
+  if (countBadge) countBadge.textContent = String(adminUsersCache.length);
   const tbody = document.getElementById('adminUsersBody');
   tbody.replaceChildren();
-  users.forEach(u => {
+  adminUsersCache.forEach(u => {
     const isSelf = currentUser && currentUser.id === u.id;
-    const toggleBtn = el('button', {
-      type: 'button',
-      'data-toggle-user-active': String(u.id),
-      'data-next-active': u.isActive ? '0' : '1',
-      className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isActive ? 'bg-rose-600/15 text-rose-300 border-rose-500/30 hover:bg-rose-600/25' : 'bg-emerald-600/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-600/25'}`,
-      text: u.isActive ? 'Deactivate' : 'Reactivate'
-    });
-    if (isSelf) toggleBtn.disabled = true;
+    const statusBadges = [
+      el('span', {
+        className: `px-2 py-0.5 rounded-full text-xs font-semibold ${u.isActive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700 text-slate-400'}`,
+        text: u.isActive ? 'Active' : 'Disabled'
+      })
+    ];
+    if (u.isLockedOut) {
+      const mins = Math.max(1, Math.ceil((u.retryAfterSeconds || 60) / 60));
+      statusBadges.push(
+        el('span', {
+          className: 'px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30',
+          text: `Locked (${mins}m)`
+        })
+      );
+    }
+    if (u.mustChangePassword) {
+      statusBadges.push(
+        el('span', {
+          className: 'px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300',
+          text: 'Must Change Pwd'
+        })
+      );
+    }
 
-    const tr = el('tr', { className: 'hover:bg-slate-800/40' }, [
-      el('td', { className: 'px-4 py-3' }, [
-        el('div', { className: 'font-semibold text-white', text: u.displayName }),
-        el('div', { className: 'text-xs text-slate-400', text: `@${u.username}` })
-      ]),
+    const actionNodes = [];
+    if (isSelf) {
+      actionNodes.push(el('span', { className: 'text-xs text-slate-500', text: 'You' }));
+    } else {
+      if (u.isLockedOut) {
+        actionNodes.push(
+          el('button', {
+            type: 'button',
+            'data-unlock-user': String(u.id),
+            className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition',
+            text: 'Unlock'
+          })
+        );
+      }
+      if (u.isActive) {
+        actionNodes.push(
+          el('button', {
+            type: 'button',
+            'data-open-recovery': String(u.id),
+            className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isLockedOut ? 'bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 border-indigo-500/40' : 'bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border-slate-700'}`,
+            text: u.isLockedOut ? 'Unlock & Recover' : 'Recovery Link'
+          })
+        );
+      }
+      actionNodes.push(
+        el('button', {
+          type: 'button',
+          'data-toggle-user-active': String(u.id),
+          'data-next-active': u.isActive ? '0' : '1',
+          className: `px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${u.isActive ? 'bg-rose-600/15 text-rose-300 border-rose-500/30 hover:bg-rose-600/25' : 'bg-emerald-600/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-600/25'}`,
+          text: u.isActive ? 'Deactivate' : 'Reactivate'
+        })
+      );
+    }
+
+    const userMetaNodes = [
+      el('div', { className: 'font-semibold text-white', text: u.displayName }),
+      el('div', { className: 'text-xs text-slate-400', text: u.email ? `@${u.username} · ${u.email}` : `@${u.username}` })
+    ];
+
+    const tr = el('tr', { className: u.isLockedOut ? 'bg-amber-950/20 hover:bg-amber-950/30' : 'hover:bg-slate-800/40' }, [
+      el('td', { className: 'px-4 py-3' }, userMetaNodes),
       el('td', { className: 'px-4 py-3 text-xs uppercase tracking-wide text-indigo-300 font-semibold', text: u.role === 'super_admin' ? 'Super Admin' : 'Admin' }),
       el('td', { className: 'px-4 py-3' }, [
-        el('span', {
-          className: `px-2 py-0.5 rounded-full text-xs font-semibold ${u.isActive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700 text-slate-400'}`,
-          text: u.isActive ? 'Active' : 'Disabled'
-        })
+        el('div', { className: 'flex flex-wrap items-center gap-1.5' }, statusBadges)
       ]),
       el('td', { className: 'px-4 py-3 text-xs text-slate-400', text: formatTimestampShort(u.lastLoginAt) }),
-      el('td', { className: 'px-4 py-3 text-right whitespace-nowrap' }, [isSelf ? el('span', { className: 'text-xs text-slate-500', text: 'You' }) : toggleBtn])
+      el('td', { className: 'px-4 py-3 text-right whitespace-nowrap' }, [
+        el('div', { className: 'inline-flex items-center gap-1.5' }, actionNodes)
+      ])
     ]);
     tbody.appendChild(tr);
   });
@@ -1234,6 +2278,8 @@ async function fetchAuditLog() {
 }
 
 function renderAuditTable(entries) {
+  const countBadge = document.getElementById('auditCountBadge');
+  if (countBadge) countBadge.textContent = String((entries || []).length);
   const tbody = document.getElementById('adminAuditBody');
   tbody.replaceChildren();
   if (!entries.length) {
@@ -1272,6 +2318,10 @@ function closePasswordModal() {
 function updateThemeColorMeta() {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (!meta) return;
+  if (isOvernightBlackoutRendered) {
+    meta.setAttribute('content', '#000000');
+    return;
+  }
   meta.setAttribute('content', isKioskMode ? (lastRenderedBannerBg || '#1e293b') : '#1e293b');
 }
 
@@ -1282,7 +2332,7 @@ function setKioskMode(enabled, opts = {}) {
   document.getElementById('topHeader').classList.toggle('hidden', isKioskMode);
   const hideExit = opts.hideExit !== undefined ? Boolean(opts.hideExit) : isUrlKiosk;
   document.getElementById('exitKioskBtn').classList.toggle('hidden', !isKioskMode || hideExit);
-  applyDisplayTheme();
+  renderDisplay();
   updateThemeColorMeta();
 }
 
@@ -1387,6 +2437,9 @@ function renderImportPreview(data) {
     if (row.cancelled) {
       clsCell.appendChild(el('span', { className: 'ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-500/20 text-rose-300', text: 'Cancelled' }));
     }
+    if (row.isArchived) {
+      clsCell.appendChild(el('span', { className: 'ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300', text: 'Archived' }));
+    }
     tbody.appendChild(el('tr', { className: 'hover:bg-slate-800/40' }, [
       el('td', { className: 'px-3 py-2 text-slate-500 tabular-nums', text: String(row.rowNum) }),
       el('td', { className: 'px-3 py-2 font-medium text-white', text: row.roomName }),
@@ -1398,6 +2451,7 @@ function renderImportPreview(data) {
         })
       ]),
       el('td', { className: 'px-3 py-2 whitespace-nowrap', text: `${row.day} · ${formatTime12h(row.start)}–${formatTime12h(row.end)}` }),
+      el('td', { className: 'px-3 py-2 whitespace-nowrap text-xs text-slate-400', text: formatClassDateRange(row) }),
       clsCell,
       el('td', { className: 'px-3 py-2 text-slate-400', text: row.leader || '—' })
     ]));
@@ -1547,6 +2601,7 @@ function setTabClasses(tab) {
 
 function switchTab(tab) {
   currentTab = tab;
+  document.getElementById('viewResetPassword').classList.add('hidden');
   if ((tab === 'upload' || tab === 'admin') && !isAdminUnlocked) {
     pendingAdminTab = tab;
     document.getElementById('viewDisplay').classList.add('hidden');
@@ -1644,30 +2699,77 @@ document.getElementById('changePasswordForm').addEventListener('submit', async (
   fetchAuditLog();
 });
 
+document.getElementById('genNewUserPwdBtn').addEventListener('click', () => {
+  const pwdInput = document.getElementById('newUserPassword');
+  if (pwdInput.hasAttribute('readonly')) pwdInput.removeAttribute('readonly');
+  pwdInput.value = generateStrongTempPassword();
+});
+
+document.getElementById('copyNewUserHandoffBtn').addEventListener('click', () => {
+  if (!lastCreatedUserHandoff) return;
+  copyTextToClipboard(lastCreatedUserHandoff);
+  showAdminToast('Copied staff login details to clipboard.');
+});
+
+document.getElementById('dismissNewUserHandoffBtn').addEventListener('click', () => {
+  lastCreatedUserHandoff = '';
+  document.getElementById('newUserHandoffBox').classList.add('hidden');
+});
+
 document.getElementById('createUserForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const username = document.getElementById('newUsername').value.trim();
   const displayName = document.getElementById('newDisplayName').value.trim();
+  const email = document.getElementById('newUserEmail').value.trim();
   const password = document.getElementById('newUserPassword').value;
   const role = document.getElementById('newUserRole').value;
 
   const res = await apiFetch('/api/users', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, displayName, password, role, mustChangePassword: true })
+    body: JSON.stringify({ username, displayName, email, password, role, mustChangePassword: true })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     showAdminToast(data.error || 'Could not create staff account.', { isError: true });
     return;
   }
+  const baseUrl = window.location.origin;
+  lastCreatedUserHandoff =
+    `LBC Classroom Signs Admin Access (${baseUrl})\nUsername: ${data.user.username}\nTemporary Password: ${password}\nYou will be asked to choose a new password when you sign in.`;
+  document.getElementById('newUserHandoffText').textContent = `Username: ${data.user.username} · Temp Password: ${password}`;
+  document.getElementById('newUserHandoffBox').classList.remove('hidden');
+
   e.target.reset();
+  resetNoAutofillInputs(e.target);
   showAdminToast(`Created staff account @${data.user.username}.`);
   fetchAdminUsers();
   fetchAuditLog();
 });
 
 document.getElementById('adminUsersBody').addEventListener('click', async (e) => {
+  const unlockBtn = e.target.closest('[data-unlock-user]');
+  if (unlockBtn) {
+    const userId = Number(unlockBtn.getAttribute('data-unlock-user'));
+    const res = await apiFetch(`/api/users/${userId}/unlock`, { method: 'POST' });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAdminToast(data.error || 'Could not unlock account.', { isError: true });
+      return;
+    }
+    showAdminToast(`Unlocked account @${data.user.username}.`);
+    fetchAdminUsers();
+    fetchAuditLog();
+    return;
+  }
+
+  const recoveryBtn = e.target.closest('[data-open-recovery]');
+  if (recoveryBtn) {
+    openRecoveryLinkModal(Number(recoveryBtn.getAttribute('data-open-recovery')));
+    return;
+  }
+
   const btn = e.target.closest('[data-toggle-user-active]');
   if (!btn || btn.disabled) return;
   const userId = Number(btn.getAttribute('data-toggle-user-active'));
@@ -1687,7 +2789,119 @@ document.getElementById('adminUsersBody').addEventListener('click', async (e) =>
   fetchAuditLog();
 });
 
-document.getElementById('refreshAuditBtn').addEventListener('click', fetchAuditLog);
+document.getElementById('closeRecoveryModalBtn').addEventListener('click', () => document.getElementById('recoveryLinkModal').classList.add('hidden'));
+document.getElementById('cancelRecoveryModalBtn').addEventListener('click', () => document.getElementById('recoveryLinkModal').classList.add('hidden'));
+document.getElementById('copyRecoveryLinkBtn').addEventListener('click', () => {
+  const url = document.getElementById('recoveryLinkOutput').value;
+  if (!url) return;
+  copyTextToClipboard(url);
+  showAdminToast('Copied one-time recovery link to clipboard.');
+});
+
+document.getElementById('recoveryLinkForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeRecoveryUserId) return;
+  const errEl = document.getElementById('recoveryError');
+  const resultBox = document.getElementById('recoveryResultBox');
+  const resultStatus = document.getElementById('recoveryResultStatus');
+  const linkOut = document.getElementById('recoveryLinkOutput');
+  const submitBtn = document.getElementById('recoverySubmitBtn');
+  errEl.classList.add('hidden');
+  resultBox.classList.add('hidden');
+
+  const email = document.getElementById('recoveryEmailInput').value.trim();
+  const sendEmail = document.getElementById('recoverySendEmailCheck').checked;
+  const prevText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = sendEmail ? 'Sending...' : 'Generating...';
+
+  try {
+    const res = await apiFetch(`/api/users/${activeRecoveryUserId}/reset-link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, sendEmail })
+    });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errEl.textContent = data.error || 'Could not generate recovery link.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    linkOut.value = data.resetUrl || '';
+    if (data.emailSent) {
+      resultStatus.className = 'text-xs font-semibold text-emerald-300';
+      resultStatus.textContent = `Recovery email sent to ${data.recipientEmail} (expires in ${data.expiresMinutes} min). You can also copy the link below:`;
+      showAdminToast(`Unlocked & emailed recovery link to ${data.recipientEmail}.`);
+    } else {
+      resultStatus.className = 'text-xs font-semibold text-amber-300';
+      const reason = data.emailError ? ` (${data.emailError})` : '';
+      resultStatus.textContent = `Account unlocked and one-time link ready${reason}. Copy and share this link (expires in ${data.expiresMinutes} min):`;
+      showAdminToast(`Unlocked @${data.user.username} and generated one-time recovery link.`);
+    }
+    resultBox.classList.remove('hidden');
+    fetchAdminUsers();
+    fetchAuditLog();
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = prevText;
+  }
+});
+
+document.getElementById('backToSignInFromResetBtn').addEventListener('click', () => {
+  activeResetToken = null;
+  window.history.replaceState({}, '', '/');
+  switchTab('admin');
+});
+
+document.getElementById('completeResetForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeResetToken) return;
+  const newPassword = document.getElementById('resetNewPwdInput').value;
+  const confirmPassword = document.getElementById('resetConfirmPwdInput').value;
+  const errEl = document.getElementById('completeResetError');
+  errEl.classList.add('hidden');
+
+  if (newPassword !== confirmPassword) {
+    errEl.textContent = 'Passwords do not match.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  const btn = document.getElementById('completeResetSubmitBtn');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  try {
+    const res = await fetch('/api/auth/complete-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: activeResetToken, newPassword })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errEl.textContent = data.error || 'Could not complete password recovery.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    csrfToken = data.csrfToken || '';
+    currentUser = data.user || null;
+    isAdminUnlocked = true;
+    activeResetToken = null;
+    window.history.replaceState({}, '', '/');
+    updateAuthUI();
+    switchTab('admin');
+    showAdminToast('Password updated! You are now signed in.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save Password & Sign In';
+  }
+});
+
+document.getElementById('refreshAuditBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  fetchAuditLog();
+});
 document.getElementById('cancelPreviewBtn').addEventListener('click', clearImportPreview);
 document.getElementById('commitImportBtn').addEventListener('click', commitStagedImport);
 document.getElementById('refreshHistoryBtn').addEventListener('click', fetchImportHistory);
@@ -1763,7 +2977,129 @@ async function saveAppSettings(changes, msg) {
 document.getElementById('themeDarkBtn').addEventListener('click', () => saveAppSettings({ theme: 'dark' }, 'Door Display theme set to Dark (default).'));
 document.getElementById('themeLightBtn').addEventListener('click', () => saveAppSettings({ theme: 'light' }, 'Door Display theme set to Light (warm off-white).'));
 document.getElementById('churchTzSelect').addEventListener('change', (e) => saveAppSettings({ timezone: e.target.value }, `Church timezone set to ${e.target.value}.`));
-document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `Church logo ${e.target.checked ? 'enabled' : 'hidden'} in app header.`));
+document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `Church logo ${e.target.checked ? 'enabled' : 'hidden'} across header & door displays.`));
+
+// Settings: Overnight Screen Schedule & Admin Override
+function refreshOvernightRowUI(day) {
+  const tbody = document.getElementById('overnightDaysBody');
+  if (!tbody) return;
+  const chk = tbody.querySelector(`input[data-overnight-day-enabled="${day}"]`);
+  const startEl = tbody.querySelector(`input[data-overnight-day-start="${day}"]`);
+  const endEl = tbody.querySelector(`input[data-overnight-day-end="${day}"]`);
+  const winEl = tbody.querySelector(`span[data-overnight-day-window="${day}"]`);
+  if (!chk || !startEl || !endEl || !winEl) return;
+  startEl.disabled = !chk.checked;
+  endEl.disabled = !chk.checked;
+  winEl.textContent = formatOvernightWindowLabel(day, chk.checked, startEl.value || '21:00', endEl.value || '08:00');
+  winEl.className = chk.checked ? 'text-xs text-slate-300 font-medium' : 'text-xs text-slate-500';
+}
+
+function collectOvernightDaysFromUI() {
+  const tbody = document.getElementById('overnightDaysBody');
+  const days = {};
+  DAYS_OF_WEEK.forEach(day => {
+    const chk = tbody ? tbody.querySelector(`input[data-overnight-day-enabled="${day}"]`) : null;
+    const startEl = tbody ? tbody.querySelector(`input[data-overnight-day-start="${day}"]`) : null;
+    const endEl = tbody ? tbody.querySelector(`input[data-overnight-day-end="${day}"]`) : null;
+    const def = DEFAULT_OVERNIGHT_DAYS[day];
+    days[day] = {
+      enabled: chk ? chk.checked : def.enabled,
+      start: (startEl && startEl.value) ? startEl.value : def.start,
+      end: (endEl && endEl.value) ? endEl.value : def.end
+    };
+  });
+  return days;
+}
+
+document.getElementById('overnightDaysBody').addEventListener('input', (e) => {
+  const day = e.target.getAttribute('data-overnight-day-start') || e.target.getAttribute('data-overnight-day-end');
+  if (day) refreshOvernightRowUI(day);
+});
+document.getElementById('overnightDaysBody').addEventListener('change', (e) => {
+  const day = e.target.getAttribute('data-overnight-day-enabled') || e.target.getAttribute('data-overnight-day-start') || e.target.getAttribute('data-overnight-day-end');
+  if (day) refreshOvernightRowUI(day);
+});
+
+function copyOvernightDayRule(sourceDay, targetDays) {
+  const tbody = document.getElementById('overnightDaysBody');
+  if (!tbody) return;
+  const srcChk = tbody.querySelector(`input[data-overnight-day-enabled="${sourceDay}"]`);
+  const srcStart = tbody.querySelector(`input[data-overnight-day-start="${sourceDay}"]`);
+  const srcEnd = tbody.querySelector(`input[data-overnight-day-end="${sourceDay}"]`);
+  if (!srcChk || !srcStart || !srcEnd) return;
+  targetDays.forEach(day => {
+    const chk = tbody.querySelector(`input[data-overnight-day-enabled="${day}"]`);
+    const startEl = tbody.querySelector(`input[data-overnight-day-start="${day}"]`);
+    const endEl = tbody.querySelector(`input[data-overnight-day-end="${day}"]`);
+    if (chk) chk.checked = srcChk.checked;
+    if (startEl) startEl.value = srcStart.value;
+    if (endEl) endEl.value = srcEnd.value;
+    refreshOvernightRowUI(day);
+  });
+}
+
+document.getElementById('overnightCopySunBtn').addEventListener('click', () => {
+  copyOvernightDayRule('Sunday', DAYS_OF_WEEK);
+  showAdminToast('Copied Sunday overnight hours to all days. Click Save Overnight Schedule to publish.');
+});
+document.getElementById('overnightCopyWeeknightsBtn').addEventListener('click', () => {
+  copyOvernightDayRule('Monday', ['Monday', 'Tuesday', 'Wednesday', 'Thursday']);
+  showAdminToast('Copied Monday overnight hours to Mon–Thu. Click Save Overnight Schedule to publish.');
+});
+
+document.getElementById('overnightScheduleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const enabled = document.getElementById('overnightEnabledCheck').checked;
+  const days = collectOvernightDaysFromUI();
+  const res = await apiFetch('/api/settings/overnight', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, days })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not save overnight schedule.', { isError: true });
+    return;
+  }
+  appSettings = data.settings || appSettings;
+  lastStateEtag = null;
+  renderOvernightControls();
+  renderDisplay();
+  fetchAuditLog();
+  showAdminToast(enabled ? 'Saved Overnight screen schedule (enabled).' : 'Saved Overnight screen schedule (currently disabled).');
+});
+
+async function submitOvernightOverride(mode) {
+  const durVal = document.getElementById('overnightOverrideDuration').value;
+  const payload = { mode };
+  if (mode !== 'auto' && durVal) {
+    payload.durationMinutes = Number(durVal);
+  }
+  const res = await apiFetch('/api/settings/overnight/override', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not update overnight override.', { isError: true });
+    return;
+  }
+  appSettings = data.settings || appSettings;
+  lastStateEtag = null;
+  renderOvernightControls();
+  renderDisplay();
+  fetchAuditLog();
+  if (mode === 'force_awake') showAdminToast('All wall screens set to Awake (override active).');
+  else if (mode === 'force_blackout') showAdminToast('All wall screens set to Blank / Black (override active).');
+  else showAdminToast('Cleared override — screens resumed following Overnight schedule.');
+}
+
+document.getElementById('overnightForceAwakeBtn').addEventListener('click', () => submitOvernightOverride('force_awake'));
+document.getElementById('overnightForceBlankBtn').addEventListener('click', () => submitOvernightOverride('force_blackout'));
+document.getElementById('overnightResumeBtn').addEventListener('click', () => submitOvernightOverride('auto'));
 
 // Rooms CRUD: Create & Clear All Notices
 document.getElementById('createRoomForm').addEventListener('submit', async (e) => {
@@ -1800,9 +3136,50 @@ document.getElementById('clearNoticesBtn').addEventListener('click', async () =>
   showAdminToast(`Cleared ${data.clearedCount} Door Notice(s).`);
 });
 
-// Classes CRUD: Create
+// Classes CRUD: Create + Start/End Date Defaults & Continuous toggle
+document.getElementById('newClassStartDate').addEventListener('change', () => {
+  if (!document.getElementById('newClassContinuous').checked && !createEndDateManuallyEdited) {
+    const startVal = document.getElementById('newClassStartDate').value || getChurchTodayStr();
+    const dayVal = document.getElementById('newClassDay').value || 'Sunday';
+    document.getElementById('newClassEndDate').value = computeDefaultEndDate(startVal, dayVal);
+  }
+});
+document.getElementById('newClassDay').addEventListener('change', () => {
+  if (!document.getElementById('newClassContinuous').checked && !createEndDateManuallyEdited) {
+    const startVal = document.getElementById('newClassStartDate').value || getChurchTodayStr();
+    const dayVal = document.getElementById('newClassDay').value || 'Sunday';
+    document.getElementById('newClassEndDate').value = computeDefaultEndDate(startVal, dayVal);
+  }
+});
+document.getElementById('newClassEndDate').addEventListener('input', () => {
+  createEndDateManuallyEdited = true;
+});
+document.getElementById('newClassContinuous').addEventListener('change', (e) => {
+  const endEl = document.getElementById('newClassEndDate');
+  if (e.target.checked) {
+    endEl.value = '';
+    endEl.disabled = true;
+  } else {
+    endEl.disabled = false;
+    createEndDateManuallyEdited = false;
+    const startVal = document.getElementById('newClassStartDate').value || getChurchTodayStr();
+    const dayVal = document.getElementById('newClassDay').value || 'Sunday';
+    endEl.value = computeDefaultEndDate(startVal, dayVal);
+  }
+});
+
+document.getElementById('classViewActiveBtn').addEventListener('click', () => {
+  activeClassListTab = 'active';
+  renderAdminPanel();
+});
+document.getElementById('classViewArchivedBtn').addEventListener('click', () => {
+  activeClassListTab = 'archived';
+  renderAdminPanel();
+});
+
 document.getElementById('createClassForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const isContinuous = document.getElementById('newClassContinuous').checked;
   const payload = {
     title: document.getElementById('newClassTitle').value.trim(),
     ageGroupId: document.getElementById('newClassAgeGroup').value,
@@ -1810,7 +3187,10 @@ document.getElementById('createClassForm').addEventListener('submit', async (e) 
     leader: document.getElementById('newClassLeader').value.trim(),
     day: document.getElementById('newClassDay').value,
     start: document.getElementById('newClassStart').value,
-    end: document.getElementById('newClassEnd').value
+    end: document.getElementById('newClassEnd').value,
+    startDate: document.getElementById('newClassStartDate').value || getChurchTodayStr(),
+    endDate: isContinuous ? null : (document.getElementById('newClassEndDate').value || null),
+    isContinuous
   };
   const res = await apiFetch('/api/classes', {
     method: 'POST',
@@ -1825,9 +3205,97 @@ document.getElementById('createClassForm').addEventListener('submit', async (e) 
   }
   document.getElementById('newClassTitle').value = '';
   document.getElementById('newClassLeader').value = '';
+  syncCreateClassDateDefaults(true);
   lastStateEtag = null;
   await fetchServerState(true);
   showAdminToast(`Added class "${data.class.title}".`);
+});
+
+// Archive & Unarchive Modals
+document.getElementById('closeArchiveModalBtn').addEventListener('click', () => document.getElementById('archiveClassModal').classList.add('hidden'));
+document.getElementById('cancelArchiveModalBtn').addEventListener('click', () => document.getElementById('archiveClassModal').classList.add('hidden'));
+document.getElementById('archiveClassForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeArchiveClassId) return;
+  const errEl = document.getElementById('archiveClassError');
+  errEl.classList.add('hidden');
+  const item = scheduleList.find(c => c.id === activeArchiveClassId);
+  const prevEndDate = item ? item.endDate : null;
+  const endDateVal = document.getElementById('archiveEndDateInput').value || getChurchTodayStr();
+
+  const res = await apiFetch(`/api/classes/${activeArchiveClassId}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endDate: endDateVal, version: item ? item.version : undefined })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not archive class.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  const archivedId = activeArchiveClassId;
+  document.getElementById('archiveClassModal').classList.add('hidden');
+  activeArchiveClassId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  fetchAuditLog();
+  showAdminToast(`Archived "${data.class.title}" (ended ${data.class.endDate}).`, {
+    onUndo: async () => {
+      const undoRes = await apiFetch(`/api/classes/${archivedId}/unarchive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endDate: prevEndDate, isContinuous: !prevEndDate })
+      });
+      if (undoRes.ok) {
+        lastStateEtag = null;
+        await fetchServerState(true);
+        fetchAuditLog();
+      }
+    }
+  });
+});
+
+document.getElementById('closeUnarchiveModalBtn').addEventListener('click', () => document.getElementById('unarchiveClassModal').classList.add('hidden'));
+document.getElementById('cancelUnarchiveModalBtn').addEventListener('click', () => document.getElementById('unarchiveClassModal').classList.add('hidden'));
+document.getElementById('unarchiveContinuousCheck').addEventListener('change', (e) => {
+  const endInput = document.getElementById('unarchiveEndDateInput');
+  endInput.disabled = e.target.checked;
+  if (e.target.checked) {
+    endInput.value = '';
+  } else {
+    const item = scheduleList.find(c => c.id === activeUnarchiveClassId);
+    endInput.value = computeDefaultEndDate(getChurchTodayStr(), item ? item.day : 'Sunday');
+  }
+});
+document.getElementById('unarchiveClassForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeUnarchiveClassId) return;
+  const errEl = document.getElementById('unarchiveClassError');
+  errEl.classList.add('hidden');
+  const item = scheduleList.find(c => c.id === activeUnarchiveClassId);
+  const isContinuous = document.getElementById('unarchiveContinuousCheck').checked;
+  const endDateVal = isContinuous ? null : (document.getElementById('unarchiveEndDateInput').value || null);
+
+  const res = await apiFetch(`/api/classes/${activeUnarchiveClassId}/unarchive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endDate: endDateVal, isContinuous, version: item ? item.version : undefined })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not restore class.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  document.getElementById('unarchiveClassModal').classList.add('hidden');
+  activeUnarchiveClassId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  fetchAuditLog();
+  showAdminToast(`Restored "${data.class.title}" to Active classes.`);
 });
 
 // Move / Swap Modal
@@ -2016,7 +3484,72 @@ document.getElementById('deleteAgeForm').addEventListener('submit', async (e) =>
   showAdminToast(`Reassigned ${data.reassignedClasses} class(es) and deleted age group.`);
 });
 
+async function bulkSetRoomsUnoccupied(unoccupied, opts = {}) {
+  const payload = opts.all
+    ? { unoccupied: Boolean(unoccupied), all: true }
+    : { unoccupied: Boolean(unoccupied), roomIds: opts.roomIds || [] };
+  const res = await apiFetch('/api/rooms/unoccupied', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not update room occupancy.', { isError: true });
+    return;
+  }
+  lastStateEtag = null;
+  await fetchServerState(true);
+  fetchAuditLog();
+  const scopeTxt = opts.all ? 'all rooms' : `${data.updatedCount} room(s)`;
+  showAdminToast(unoccupied ? `Set ${scopeTxt} to Unoccupied.` : `Resumed scheduled display for ${scopeTxt}.`);
+}
+
+document.getElementById('selectAllRoomsCheckBtn').addEventListener('click', () => {
+  const query = (document.getElementById('adminSearch').value || '').trim().toLowerCase();
+  roomsList.forEach(room => {
+    if (!query || room.id.toLowerCase().includes(query) || room.name.toLowerCase().includes(query)) {
+      selectedAdminRoomIds.add(room.id);
+    }
+  });
+  renderAdminPanel();
+});
+
+document.getElementById('clearSelectedRoomsBtn').addEventListener('click', () => {
+  selectedAdminRoomIds.clear();
+  renderAdminPanel();
+});
+
+document.getElementById('markSelectedUnoccupiedBtn').addEventListener('click', () => {
+  const ids = [...selectedAdminRoomIds];
+  if (!ids.length) return;
+  bulkSetRoomsUnoccupied(true, { roomIds: ids });
+});
+
+document.getElementById('resumeSelectedRoomsBtn').addEventListener('click', () => {
+  const ids = [...selectedAdminRoomIds];
+  if (!ids.length) return;
+  bulkSetRoomsUnoccupied(false, { roomIds: ids });
+});
+
+document.getElementById('markAllUnoccupiedBtn').addEventListener('click', () => {
+  if (!window.confirm('Set ALL rooms to Unoccupied? (Up Next and active Room Themes remain visible.)')) return;
+  bulkSetRoomsUnoccupied(true, { all: true });
+});
+
+document.getElementById('resumeAllRoomsBtn').addEventListener('click', () => {
+  bulkSetRoomsUnoccupied(false, { all: true });
+});
+
 document.getElementById('adminRoomsGrid').addEventListener('change', async (e) => {
+  const selectRoomId = e.target.getAttribute('data-select-room');
+  if (selectRoomId) {
+    if (e.target.checked) selectedAdminRoomIds.add(selectRoomId);
+    else selectedAdminRoomIds.delete(selectRoomId);
+    updateRoomOccupancyBar();
+    return;
+  }
   const roomId = e.target.getAttribute('data-age-room');
   if (roomId && roomsMap[roomId]) {
     const prevOverride = roomsMap[roomId].overrideAgeGroupId;
@@ -2083,6 +3616,30 @@ document.getElementById('adminRoomsGrid').addEventListener('input', (e) => {
 });
 
 document.getElementById('adminRoomsGrid').addEventListener('click', async (e) => {
+  const unoccBtn = e.target.closest('[data-toggle-unoccupied]');
+  if (unoccBtn) {
+    const roomId = unoccBtn.getAttribute('data-toggle-unoccupied');
+    const room = roomsMap[roomId];
+    if (!room) return;
+    const prevState = Boolean(room.forceUnoccupied);
+    const nextState = !prevState;
+    const updated = await patchRoom(roomId, { forceUnoccupied: nextState });
+    if (updated) {
+      renderAdminPanel();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(
+        nextState ? `Set ${updated.name} to Unoccupied.` : `Resumed scheduled display for ${updated.name}.`,
+        {
+          onUndo: async () => {
+            const reverted = await patchRoom(roomId, { forceUnoccupied: prevState });
+            if (reverted) { renderAdminPanel(); renderDisplay(); fetchAuditLog(); }
+          }
+        }
+      );
+    }
+    return;
+  }
   const previewBtn = e.target.closest('[data-preview-room]');
   if (previewBtn) {
     document.getElementById('roomSelect').value = previewBtn.getAttribute('data-preview-room');
@@ -2115,6 +3672,16 @@ document.getElementById('adminRoomsGrid').addEventListener('click', async (e) =>
 });
 
 document.getElementById('adminClassesBody').addEventListener('click', async (e) => {
+  const archiveBtn = e.target.closest('[data-open-archive]');
+  if (archiveBtn) {
+    openArchiveModal(Number(archiveBtn.getAttribute('data-open-archive')));
+    return;
+  }
+  const unarchiveBtn = e.target.closest('[data-open-unarchive]');
+  if (unarchiveBtn) {
+    openUnarchiveModal(Number(unarchiveBtn.getAttribute('data-open-unarchive')));
+    return;
+  }
   const swapBtn = e.target.closest('[data-open-swap]');
   if (swapBtn) {
     openSwapModal(Number(swapBtn.getAttribute('data-open-swap')));
@@ -2156,6 +3723,81 @@ document.getElementById('adminClassesBody').addEventListener('click', async (e) 
 });
 
 document.getElementById('adminClassesBody').addEventListener('change', async (e) => {
+  const startDateEditId = e.target.getAttribute('data-edit-start-date');
+  if (startDateEditId) {
+    const classId = Number(startDateEditId);
+    const item = scheduleList.find(c => c.id === classId);
+    if (!item) return;
+    const prevStart = item.startDate;
+    const nextStart = e.target.value || null;
+    const updated = await patchClass(classId, { startDate: nextStart });
+    if (updated) {
+      renderAdminPanel();
+      renderScheduleTable();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(`Updated start date for "${updated.title}".`, {
+        onUndo: async () => {
+          const reverted = await patchClass(classId, { startDate: prevStart });
+          if (reverted) { renderAdminPanel(); renderScheduleTable(); renderDisplay(); fetchAuditLog(); }
+        }
+      });
+    } else {
+      renderAdminPanel();
+    }
+    return;
+  }
+  const endDateEditId = e.target.getAttribute('data-edit-end-date');
+  if (endDateEditId) {
+    const classId = Number(endDateEditId);
+    const item = scheduleList.find(c => c.id === classId);
+    if (!item) return;
+    const prevEnd = item.endDate;
+    const nextEnd = e.target.value || null;
+    const updated = await patchClass(classId, { endDate: nextEnd, isContinuous: !nextEnd });
+    if (updated) {
+      populateSelectors();
+      renderAdminPanel();
+      renderScheduleTable();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(`Updated end date for "${updated.title}".`, {
+        onUndo: async () => {
+          const reverted = await patchClass(classId, { endDate: prevEnd, isContinuous: !prevEnd });
+          if (reverted) { populateSelectors(); renderAdminPanel(); renderScheduleTable(); renderDisplay(); fetchAuditLog(); }
+        }
+      });
+    } else {
+      renderAdminPanel();
+    }
+    return;
+  }
+  const contEditId = e.target.getAttribute('data-edit-continuous');
+  if (contEditId) {
+    const classId = Number(contEditId);
+    const item = scheduleList.find(c => c.id === classId);
+    if (!item) return;
+    const prevEnd = item.endDate;
+    const nextCont = Boolean(e.target.checked);
+    const nextEnd = nextCont ? null : computeDefaultEndDate(item.startDate || getChurchTodayStr(), item.day);
+    const updated = await patchClass(classId, { isContinuous: nextCont, endDate: nextEnd });
+    if (updated) {
+      populateSelectors();
+      renderAdminPanel();
+      renderScheduleTable();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(`${nextCont ? 'Set Continuous' : `Set end date ${updated.endDate}`} for "${updated.title}".`, {
+        onUndo: async () => {
+          const reverted = await patchClass(classId, { isContinuous: !prevEnd, endDate: prevEnd });
+          if (reverted) { populateSelectors(); renderAdminPanel(); renderScheduleTable(); renderDisplay(); fetchAuditLog(); }
+        }
+      });
+    } else {
+      renderAdminPanel();
+    }
+    return;
+  }
   const roomEditId = e.target.getAttribute('data-edit-room');
   if (roomEditId) {
     const classId = Number(roomEditId);
@@ -2258,16 +3900,1125 @@ dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.clas
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-indigo-500'));
 dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('border-indigo-500'); handleSpreadsheetFile(e.dataTransfer.files[0]); });
 
+// ============================================================================
+// ROOM THEMES BUILDER, MULTI-GRAPHIC ASSETS, IMAGE-TO-THEME EXTRACTOR & ARCHIVING
+// ============================================================================
+let activeThemeListTab = 'active';
+let activeArchiveThemeId = null;
+let activeUnarchiveThemeId = null;
+let currentThemeAssets = [];
+let currentThemeExtractedPalette = [];
+let activeSwatchTarget = 'banner';
+
+function getSlotMeta(slotId) {
+  return graphicSlots.find(s => s.id === slotId) || graphicSlots[graphicSlots.length - 1];
+}
+
+function getThemeSlotUrl(slotId) {
+  const found = currentThemeAssets.find(a => a.slot === slotId && a.url);
+  return found ? found.url : null;
+}
+
+function syncUploadLabelForSlot(slotId, force = false) {
+  const labelInput = document.getElementById('themeUploadLabelInput');
+  if (!labelInput) return;
+  const cur = labelInput.value.trim();
+  const isDefaultVal = !cur || graphicSlots.some(s => s.defaultLabel.toLowerCase() === cur.toLowerCase() || s.label.toLowerCase() === cur.toLowerCase());
+  if (force || isDefaultVal) {
+    labelInput.value = getSlotMeta(slotId).defaultLabel;
+  }
+}
+
+function highlightGuideSlot(slotId) {
+  document.querySelectorAll('[data-guide-slot]').forEach(btn => {
+    const active = btn.getAttribute('data-guide-slot') === slotId;
+    btn.classList.toggle('ring-2', active);
+    btn.classList.toggle('ring-white/70', active);
+  });
+}
+
+function renderThemeAssetsList() {
+  const wrap = document.getElementById('themeAssetsList');
+  const extractAllBtn = document.getElementById('themeExtractAllBtn');
+  if (!wrap) return;
+
+  if (extractAllBtn) {
+    extractAllBtn.classList.toggle('hidden', currentThemeAssets.length === 0);
+    extractAllBtn.textContent = currentThemeAssets.length > 1
+      ? `Build Theme from All ${currentThemeAssets.length} Graphics`
+      : 'Rebuild Theme from Graphic';
+  }
+
+  wrap.replaceChildren();
+  if (!currentThemeAssets.length) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  wrap.classList.remove('hidden');
+
+  currentThemeAssets.forEach((asset, idx) => {
+    const labelInput = el('input', {
+      type: 'text',
+      value: asset.label || getSlotMeta(asset.slot).defaultLabel,
+      'data-asset-label': String(idx),
+      placeholder: 'Graphic label',
+      className: 'w-full min-w-[110px] bg-slate-800 text-slate-100 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    });
+
+    const slotSelect = el('select', {
+      'data-asset-slot': String(idx),
+      className: 'bg-slate-800 text-slate-200 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    }, graphicSlots.map(s => el('option', {
+      value: s.id,
+      text: s.label,
+      selected: asset.slot === s.id
+    })));
+
+    const row = el('div', {
+      className: 'flex flex-wrap sm:flex-nowrap items-center gap-2.5 rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2'
+    }, [
+      el('img', {
+        src: asset.url,
+        alt: asset.label || asset.slot,
+        className: 'w-12 h-10 rounded-lg object-contain bg-slate-950 border border-slate-700 p-0.5 shrink-0'
+      }),
+      el('div', { className: 'flex-1 min-w-[140px] grid grid-cols-1 sm:grid-cols-2 gap-1.5' }, [
+        labelInput,
+        slotSelect
+      ]),
+      el('div', { className: 'flex items-center gap-1.5 shrink-0' }, [
+        el('button', {
+          type: 'button',
+          'data-asset-extract': String(idx),
+          title: 'Extract colors & fonts from this graphic',
+          className: 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 transition',
+          text: 'Build Theme'
+        }),
+        el('button', {
+          type: 'button',
+          'data-asset-remove': String(idx),
+          className: 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-600/15 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition',
+          text: 'Remove'
+        })
+      ])
+    ]);
+    wrap.appendChild(row);
+  });
+}
+
+function populateThemeFontSelects() {
+  const hSel = document.getElementById('themeFontHeadingSelect');
+  const bSel = document.getElementById('themeFontBodySelect');
+  if (!hSel || !bSel) return;
+  const prevH = hSel.value || 'playful';
+  const prevB = bSel.value || 'clean';
+  hSel.replaceChildren();
+  bSel.replaceChildren();
+  fontPresets.forEach(fp => {
+    hSel.appendChild(el('option', { value: fp.id, text: fp.label, style: { fontFamily: fp.stack } }));
+    bSel.appendChild(el('option', { value: fp.id, text: fp.label, style: { fontFamily: fp.stack } }));
+  });
+  hSel.value = fontPresets.some(f => f.id === prevH) ? prevH : 'modern';
+  bSel.value = fontPresets.some(f => f.id === prevB) ? prevB : 'clean';
+}
+
+function renderThemeStarterButtons() {
+  const wrap = document.getElementById('themeStarterButtons');
+  if (!wrap) return;
+  wrap.replaceChildren();
+  starterThemePresets.forEach(preset => {
+    const btn = el('button', {
+      type: 'button',
+      'data-starter-theme': preset.id,
+      className: 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition'
+    }, [
+      el('span', { className: 'w-3 h-3 rounded-full border border-white/30', style: { backgroundColor: preset.bannerBg } }),
+      el('span', { text: preset.label })
+    ]);
+    wrap.appendChild(btn);
+  });
+}
+
+function renderThemeRoomChecklist(selectedIds = null) {
+  const wrap = document.getElementById('themeRoomChecklistWrap');
+  if (!wrap) return;
+  const currentChecked = selectedIds !== null
+    ? new Set(selectedIds)
+    : new Set([...wrap.querySelectorAll('input[data-theme-room-check]:checked')].map(i => i.value));
+  const allRoomsMode = document.getElementById('themeApplyAllRoomsCheck').checked;
+  wrap.classList.toggle('opacity-40', allRoomsMode);
+  wrap.classList.toggle('pointer-events-none', allRoomsMode);
+  const bulkBtns = document.getElementById('themeRoomBulkBtns');
+  if (bulkBtns) bulkBtns.classList.toggle('hidden', allRoomsMode);
+
+  wrap.replaceChildren();
+  roomsList.forEach(room => {
+    const chk = el('input', {
+      type: 'checkbox',
+      value: room.id,
+      'data-theme-room-check': '1',
+      className: 'accent-indigo-500 shrink-0'
+    });
+    chk.checked = currentChecked.has(room.id);
+    wrap.appendChild(
+      el('label', { className: 'flex items-center gap-1.5 text-xs text-slate-300 bg-slate-900/70 px-2 py-1.5 rounded-lg border border-slate-800 cursor-pointer truncate' }, [
+        chk,
+        el('span', { className: 'truncate', title: room.name, text: room.name })
+      ])
+    );
+  });
+}
+
+function renderThemeExtractedSwatches() {
+  const wrap = document.getElementById('themeExtractedWrap');
+  const list = document.getElementById('themeExtractedSwatches');
+  if (!wrap || !list) return;
+  if (!currentThemeExtractedPalette.length) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  wrap.classList.remove('hidden');
+  list.replaceChildren();
+  currentThemeExtractedPalette.forEach(hex => {
+    list.appendChild(
+      el('button', {
+        type: 'button',
+        'data-extracted-hex': hex,
+        title: `Apply ${hex} to ${activeSwatchTarget}`,
+        className: 'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-200 transition cursor-pointer'
+      }, [
+        el('span', { className: 'w-4 h-4 rounded-full border border-white/30', style: { backgroundColor: hex } }),
+        el('span', { text: hex })
+      ])
+    );
+  });
+}
+
+function showThemeImageStatus(msg, isError = false) {
+  const elBox = document.getElementById('themeImageStatus');
+  if (!elBox) return;
+  if (!msg) {
+    elBox.classList.add('hidden');
+    return;
+  }
+  elBox.textContent = msg;
+  elBox.className = isError
+    ? 'rounded-lg px-3 py-2 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30'
+    : 'rounded-lg px-3 py-2 text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+  elBox.classList.remove('hidden');
+}
+
+function applyThemePackageToForm(pkg, opts = {}) {
+  const setColor = (pickerId, hexId, val) => {
+    if (!val || !/^#[0-9a-f]{6}$/i.test(val)) return;
+    document.getElementById(pickerId).value = val;
+    document.getElementById(hexId).value = val;
+  };
+  setColor('themeBannerPicker', 'themeBannerHex', pkg.bannerBg);
+  setColor('themeAccentPicker', 'themeAccentHex', pkg.accentColor);
+  setColor('themeCardBgPicker', 'themeCardBgHex', pkg.cardBg);
+  setColor('themePageBgPicker', 'themePageBgHex', pkg.pageBg || pkg.bgOverlayColor);
+  if (pkg.cardSurface) document.getElementById('themeCardSurfaceSelect').value = pkg.cardSurface;
+  if (typeof pkg.cardOpacity === 'number') {
+    const pct = Math.round(pkg.cardOpacity * 100);
+    document.getElementById('themeCardOpacityInput').value = String(pct);
+    document.getElementById('themeCardOpacityLabel').textContent = `${pct}%`;
+  }
+  if (typeof pkg.bgOverlayOpacity === 'number') {
+    const pct = Math.round(pkg.bgOverlayOpacity * 100);
+    document.getElementById('themeOverlayOpacityInput').value = String(pct);
+    document.getElementById('themeOverlayOpacityLabel').textContent = `${pct}%`;
+  }
+  if (pkg.fontHeading) document.getElementById('themeFontHeadingSelect').value = pkg.fontHeading;
+  if (pkg.fontBody) document.getElementById('themeFontBodySelect').value = pkg.fontBody;
+
+  if (opts.fillNameIfEmpty) {
+    const nameEl = document.getElementById('themeNameInput');
+    if (!nameEl.value.trim() && (pkg.suggestedName || pkg.name)) {
+      nameEl.value = pkg.suggestedName || pkg.name;
+    }
+    const badgeEl = document.getElementById('themeCustomBadgeInput');
+    if (!badgeEl.value.trim() && (pkg.suggestedBadge || pkg.customBadge)) {
+      badgeEl.value = pkg.suggestedBadge || pkg.customBadge;
+    }
+  } else if (opts.forceMeta) {
+    if (pkg.name) document.getElementById('themeNameInput').value = pkg.name;
+    document.getElementById('themeCustomBadgeInput').value = pkg.customBadge || '';
+  }
+
+  if (Array.isArray(pkg.extractedPalette)) {
+    currentThemeExtractedPalette = pkg.extractedPalette;
+    renderThemeExtractedSwatches();
+  }
+  const tag = document.getElementById('themePreviewExtractorTag');
+  if (tag) {
+    if (pkg.extractor === 'gemini') {
+      tag.textContent = 'Generated by Gemini AI';
+      tag.classList.remove('hidden');
+    } else if (pkg.extractor === 'pillow') {
+      tag.textContent = 'Extracted via Pillow';
+      tag.classList.remove('hidden');
+    } else {
+      tag.classList.add('hidden');
+    }
+  }
+  renderThemeLivePreview();
+}
+
+function renderThemeLivePreview() {
+  const validHex = (val, fallback) => (/^#[0-9a-f]{6}$/i.test(String(val || '').trim()) ? String(val).trim() : fallback);
+  const bannerBg = validHex(document.getElementById('themeBannerHex').value, '#0f766e');
+  const bannerText = pickAutoTextColor(bannerBg);
+  const accentColor = validHex(document.getElementById('themeAccentHex').value, '#f59e0b');
+  const cardSurface = document.getElementById('themeCardSurfaceSelect').value || 'dark';
+  const cardBg = validHex(document.getElementById('themeCardBgHex').value, cardSurface === 'light' ? '#ffffff' : '#1e293b');
+  const pageBg = validHex(document.getElementById('themePageBgHex').value, '#0f172a');
+  const cardOpacity = Number(document.getElementById('themeCardOpacityInput').value || 84) / 100;
+  const overlayOpacity = Number(document.getElementById('themeOverlayOpacityInput').value || 45) / 100;
+  const fontHeading = document.getElementById('themeFontHeadingSelect').value || 'modern';
+  const fontBody = document.getElementById('themeFontBodySelect').value || 'clean';
+  const customBadge = document.getElementById('themeCustomBadgeInput').value.trim();
+  const overrideBanner = document.getElementById('themeOverrideBannerCheck').checked;
+
+  document.getElementById('themeCardOpacityLabel').textContent = `${Math.round(cardOpacity * 100)}%`;
+  document.getElementById('themeOverlayOpacityLabel').textContent = `${Math.round(overlayOpacity * 100)}%`;
+
+  const ratio = calcContrastRatio(bannerBg, bannerText);
+  const contrastBadge = document.getElementById('themeContrastBadge');
+  contrastBadge.textContent = `Banner Contrast ${ratio}:1 · ${ratio >= 7 ? 'WCAG AAA' : (ratio >= 4.5 ? 'WCAG AA' : 'Low')}`;
+  contrastBadge.className = ratio >= 4.5
+    ? 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+    : 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30';
+
+  const miniFrame = document.getElementById('themeMiniFrame');
+  const miniBanner = document.getElementById('themeMiniBanner');
+  const miniBannerArt = document.getElementById('themeMiniBannerArt');
+  const miniBody = document.getElementById('themeMiniBody');
+  const miniOverlay = document.getElementById('themeMiniOverlay');
+  const miniCorner = document.getElementById('themeMiniCorner');
+  const miniCard = document.getElementById('themeMiniCard');
+  const miniUpNext = document.getElementById('themeMiniUpNext');
+  const miniRoom = document.getElementById('themeMiniRoom');
+  const miniClass = document.getElementById('themeMiniClass');
+  const miniTime = document.getElementById('themeMiniTime');
+  const miniLogo = document.getElementById('themeMiniLogo');
+  const miniEventLogo = document.getElementById('themeMiniEventLogo');
+  const miniUpdated = document.getElementById('themeMiniUpdated');
+
+  const hStack = getFontStack(fontHeading);
+  const bStack = getFontStack(fontBody);
+  miniFrame.style.fontFamily = bStack;
+  miniRoom.style.fontFamily = hStack;
+  miniClass.style.fontFamily = hStack;
+  miniTime.style.fontFamily = hStack;
+
+  miniBanner.style.backgroundColor = overrideBanner ? bannerBg : '#0369a1';
+  miniBanner.style.color = overrideBanner ? bannerText : '#ffffff';
+  document.getElementById('themeMiniBadge').textContent = customBadge || 'Kids';
+
+  const bannerUrl = getThemeSlotUrl('banner');
+  if (miniBannerArt) {
+    if (bannerUrl) {
+      miniBannerArt.style.backgroundImage = `url("${bannerUrl}")`;
+      miniBannerArt.classList.remove('hidden');
+    } else {
+      miniBannerArt.style.backgroundImage = '';
+      miniBannerArt.classList.add('hidden');
+    }
+  }
+
+  const bgUrl = getThemeSlotUrl('background');
+  miniBody.style.backgroundColor = pageBg;
+  if (bgUrl) {
+    miniBody.style.backgroundImage = `url("${bgUrl}")`;
+    miniBody.style.backgroundSize = 'cover';
+    miniBody.style.backgroundPosition = 'center';
+    miniOverlay.style.backgroundColor = hexToRgba(pageBg, overlayOpacity);
+    miniOverlay.classList.remove('hidden');
+  } else {
+    miniBody.style.backgroundImage = '';
+    miniOverlay.classList.add('hidden');
+  }
+
+  const cornerUrl = getThemeSlotUrl('corner');
+  if (miniCorner) {
+    if (cornerUrl) {
+      miniCorner.setAttribute('src', cornerUrl);
+      miniCorner.classList.remove('hidden');
+    } else {
+      miniCorner.classList.add('hidden');
+      miniCorner.removeAttribute('src');
+    }
+  }
+
+  const cardTxt = (cardSurface === 'light' && calcContrastRatio(cardBg, '#1c1f24') >= 4.5)
+    ? '#1c1f24'
+    : (calcContrastRatio(cardBg, '#ffffff') >= 4.5 ? '#ffffff' : '#1c1f24');
+  miniCard.style.backgroundColor = hexToRgba(cardBg, cardOpacity);
+  miniCard.style.color = cardTxt;
+  miniUpNext.style.backgroundColor = hexToRgba(cardBg, Math.max(0.55, cardOpacity - 0.08));
+  miniUpNext.style.color = cardTxt;
+  document.getElementById('themeMiniProgress').style.backgroundColor = accentColor;
+
+  const isLightCanvas = hexToLuminance(pageBg) > 0.42;
+  const eventLogoUrl = getThemeSlotUrl('logo');
+  const replaceChurchLogo = document.getElementById('themeReplaceChurchLogoCheck').checked;
+  miniLogo.setAttribute('src', isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png');
+  miniLogo.classList.toggle('hidden', Boolean(eventLogoUrl && replaceChurchLogo));
+  if (miniEventLogo) {
+    if (eventLogoUrl) {
+      miniEventLogo.setAttribute('src', eventLogoUrl);
+      miniEventLogo.classList.remove('hidden');
+    } else {
+      miniEventLogo.classList.add('hidden');
+      miniEventLogo.removeAttribute('src');
+    }
+  }
+  miniUpdated.style.color = isLightCanvas ? '#475569' : '#cbd5e1';
+}
+
+function resetThemeForm() {
+  const today = getChurchTodayStr();
+  document.getElementById('themeEditId').value = '';
+  document.getElementById('themeEditVersion').value = '';
+  document.getElementById('themeFormHeading').textContent = 'Create Room Theme';
+  document.getElementById('themeSubmitBtn').textContent = 'Create Theme';
+  document.getElementById('themeResetFormBtn').classList.add('hidden');
+  document.getElementById('themeNameInput').value = '';
+  document.getElementById('themeCustomBadgeInput').value = '';
+  document.getElementById('themeStartDateInput').value = today;
+  document.getElementById('themeEndDateInput').value = addDaysDateStr(today, 6);
+  document.getElementById('themeApplyAllRoomsCheck').checked = false;
+  document.getElementById('themeOverrideBannerCheck').checked = true;
+  document.getElementById('themeReplaceChurchLogoCheck').checked = false;
+  document.getElementById('themeUploadSlotSelect').value = 'background';
+  syncUploadLabelForSlot('background', true);
+  highlightGuideSlot('background');
+  currentThemeAssets = [];
+  currentThemeExtractedPalette = [];
+  showThemeImageStatus('');
+  renderThemeAssetsList();
+  renderThemeExtractedSwatches();
+  renderThemeRoomChecklist([]);
+  applyThemePackageToForm({
+    bannerBg: '#0f766e',
+    accentColor: '#f59e0b',
+    cardSurface: 'dark',
+    cardBg: '#1e293b',
+    cardOpacity: 0.84,
+    pageBg: '#0f172a',
+    bgOverlayOpacity: 0.45,
+    fontHeading: 'playful',
+    fontBody: 'clean'
+  });
+}
+
+function populateThemeFormForEdit(t, isDuplicate = false) {
+  const today = getChurchTodayStr();
+  document.getElementById('themeEditId').value = isDuplicate ? '' : String(t.id);
+  document.getElementById('themeEditVersion').value = isDuplicate ? '' : String(t.version || 1);
+  document.getElementById('themeFormHeading').textContent = isDuplicate ? `Duplicate Theme — ${t.name}` : `Edit Theme — ${t.name}`;
+  document.getElementById('themeSubmitBtn').textContent = isDuplicate ? 'Create Duplicate Theme' : 'Save Theme';
+  document.getElementById('themeResetFormBtn').classList.remove('hidden');
+  document.getElementById('themeNameInput').value = isDuplicate ? `${t.name} (Copy)` : t.name;
+  document.getElementById('themeCustomBadgeInput').value = t.customBadge || '';
+  document.getElementById('themeStartDateInput').value = isDuplicate ? today : t.startDate;
+  document.getElementById('themeEndDateInput').value = isDuplicate ? addDaysDateStr(today, 6) : t.endDate;
+  document.getElementById('themeApplyAllRoomsCheck').checked = Boolean(t.applyAllRooms);
+  document.getElementById('themeOverrideBannerCheck').checked = Boolean(t.overrideAgeBanner);
+  document.getElementById('themeReplaceChurchLogoCheck').checked = Boolean(t.replaceChurchLogo);
+  if (Array.isArray(t.assets) && t.assets.length) {
+    currentThemeAssets = t.assets.map(a => ({
+      slot: a.slot || 'custom',
+      label: a.label || getSlotMeta(a.slot).defaultLabel,
+      filename: a.filename,
+      url: a.url || `/api/themes/assets/${a.filename}`
+    }));
+  } else if (t.bgImageFilename) {
+    currentThemeAssets = [{
+      slot: 'background',
+      label: 'Background',
+      filename: t.bgImageFilename,
+      url: t.bgImageUrl || `/api/themes/assets/${t.bgImageFilename}`
+    }];
+  } else {
+    currentThemeAssets = [];
+  }
+  currentThemeExtractedPalette = Array.isArray(t.extractedPalette) ? [...t.extractedPalette] : [];
+  showThemeImageStatus(currentThemeAssets.length ? `Loaded ${currentThemeAssets.length} saved graphic(s).` : '');
+  renderThemeAssetsList();
+  renderThemeRoomChecklist(t.roomIds || []);
+  applyThemePackageToForm({
+    bannerBg: t.bannerBg,
+    accentColor: t.accentColor,
+    cardSurface: t.cardSurface,
+    cardBg: t.cardBg,
+    cardOpacity: t.cardOpacity,
+    pageBg: t.pageBg,
+    bgOverlayOpacity: t.bgOverlayOpacity,
+    fontHeading: t.fontHeading,
+    fontBody: t.fontBody,
+    extractedPalette: currentThemeExtractedPalette
+  });
+}
+
+async function fetchThemesDetailed() {
+  try {
+    const res = await fetch('/api/themes');
+    if (!res.ok) return;
+    const data = await res.json();
+    themesList = data.themes || [];
+    if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
+    starterThemePresets = data.starterPresets || [];
+    geminiThemesConfigured = Boolean(data.geminiConfigured);
+
+    const extBadge = document.getElementById('themeExtractorBadge');
+    if (extBadge) {
+      extBadge.textContent = geminiThemesConfigured ? 'Image AI: Gemini + Pillow' : 'Image Extractor: Local Pillow';
+      extBadge.className = geminiThemesConfigured
+        ? 'inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+        : 'inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold border bg-slate-800 text-slate-300 border-slate-700';
+    }
+
+    populateThemeFontSelects();
+    renderThemeStarterButtons();
+    renderThemeRoomChecklist();
+    if (!document.getElementById('themeEditId').value && !document.getElementById('themeStartDateInput').value) {
+      resetThemeForm();
+    } else {
+      renderThemeLivePreview();
+    }
+    renderThemesTable();
+  } catch (err) {}
+}
+
+function renderThemeRowsInto(tbody, rows, emptyMsg, today) {
+  if (!tbody) return;
+  tbody.replaceChildren();
+  if (!rows.length) {
+    tbody.appendChild(el('tr', {}, [
+      el('td', {
+        colspan: '5',
+        className: 'px-4 py-6 text-center text-xs text-slate-500',
+        text: emptyMsg
+      })
+    ]));
+    return;
+  }
+
+  rows.forEach(t => {
+    const itemArchived = isThemeArchived(t, today);
+    const isActiveNow = !itemArchived && t.startDate <= today && today <= t.endDate;
+    const isUpcoming = !itemArchived && today < t.startDate;
+
+    let statusPill;
+    if (itemArchived) {
+      statusPill = el('span', {
+        className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300',
+        text: t.archived ? 'Archived' : 'Ended'
+      });
+    } else if (isActiveNow) {
+      statusPill = el('span', {
+        className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300',
+        text: 'Active Now'
+      });
+    } else if (isUpcoming) {
+      statusPill = el('span', {
+        className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-300',
+        text: 'Upcoming'
+      });
+    } else {
+      statusPill = el('span', { className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-700 text-slate-300', text: 'Scheduled' });
+    }
+
+    const thumbUrl = t.bgImageUrl || t.logoImageUrl || t.bannerImageUrl || (t.assets && t.assets[0] && t.assets[0].url) || null;
+    const thumbNode = thumbUrl
+      ? el('img', { src: thumbUrl, alt: t.name, className: 'w-12 h-8 rounded-lg object-cover border border-slate-700 shrink-0 bg-slate-950' })
+      : el('span', { className: 'w-12 h-8 rounded-lg border border-white/20 shrink-0 inline-block', style: { backgroundColor: t.bannerBg } });
+    const assetCount = Array.isArray(t.assets) ? t.assets.length : (t.bgImageFilename ? 1 : 0);
+
+    const roomLabel = t.applyAllRooms
+      ? 'All Rooms'
+      : ((t.roomIds && t.roomIds.length) ? (t.roomIds.length <= 4 ? t.roomIds.join(', ') : `${t.roomIds.slice(0, 3).join(', ')} +${t.roomIds.length - 3}`) : 'No rooms');
+
+    const fhObj = fontPresets.find(f => f.id === t.fontHeading) || fontPresets[0];
+    const actionBtns = [
+      el('button', { type: 'button', 'data-theme-edit': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border border-slate-700 transition', text: 'Edit' }),
+      el('button', { type: 'button', 'data-theme-dup': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition', text: 'Clone' })
+    ];
+    if (itemArchived) {
+      actionBtns.push(
+        el('button', { type: 'button', 'data-theme-unarchive': String(t.id), className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 transition', text: 'Restore' })
+      );
+    } else {
+      actionBtns.push(
+        el('button', { type: 'button', 'data-theme-archive': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition', text: 'Archive' })
+      );
+    }
+    actionBtns.push(
+      el('button', { type: 'button', 'data-theme-delete': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-400 hover:text-rose-200 border border-slate-700 transition', text: 'Del' })
+    );
+
+    tbody.appendChild(
+      el('tr', { className: 'hover:bg-slate-800/40' }, [
+        el('td', { className: 'px-4 py-3' }, [
+          el('div', { className: 'flex items-center gap-3' }, [
+            thumbNode,
+            el('div', {}, [
+              el('div', { className: 'font-semibold text-white', text: t.name }),
+              el('div', {
+                className: 'text-xs text-slate-400',
+                text: `${t.customBadge ? `Badge: "${t.customBadge}"` : (t.overrideAgeBanner ? 'Overrides banner color' : 'Keeps Age Group banner')}${assetCount > 0 ? ` · ${assetCount} graphic${assetCount === 1 ? '' : 's'}` : ''}`
+              })
+            ])
+          ])
+        ]),
+        el('td', { className: 'px-4 py-3 text-xs text-slate-300', text: roomLabel }),
+        el('td', { className: 'px-4 py-3 whitespace-nowrap text-xs space-y-1' }, [
+          el('div', { className: 'text-slate-200', text: `${formatDateShort(t.startDate)} – ${formatDateShort(t.endDate)}` }),
+          el('div', {}, [statusPill])
+        ]),
+        el('td', { className: 'px-4 py-3 text-xs' }, [
+          el('div', { className: 'flex items-center gap-1.5 mb-1' }, [
+            el('span', { className: 'w-3.5 h-3.5 rounded-full border border-white/25', title: `Banner ${t.bannerBg}`, style: { backgroundColor: t.bannerBg } }),
+            el('span', { className: 'w-3.5 h-3.5 rounded-full border border-white/25', title: `Accent ${t.accentColor}`, style: { backgroundColor: t.accentColor } }),
+            el('span', { className: 'w-3.5 h-3.5 rounded-full border border-white/25', title: `Card ${t.cardBg}`, style: { backgroundColor: t.cardBg } })
+          ]),
+          el('div', { className: 'text-slate-400', text: fhObj.label })
+        ]),
+        el('td', { className: 'px-4 py-3 text-right whitespace-nowrap' }, [
+          el('div', { className: 'inline-flex items-center gap-1' }, actionBtns)
+        ])
+      ])
+    );
+  });
+}
+
+function renderThemesTable() {
+  const today = getChurchTodayStr();
+  const activeThemes = themesList.filter(t => !isThemeArchived(t, today));
+  const archivedThemes = themesList.filter(t => isThemeArchived(t, today));
+
+  const activeBadge = document.getElementById('activeThemesCountBadge');
+  const archivedBadge = document.getElementById('archivedThemesCountBadge');
+  if (activeBadge) activeBadge.textContent = String(activeThemes.length);
+  if (archivedBadge) archivedBadge.textContent = String(archivedThemes.length);
+
+  renderThemeRowsInto(
+    document.getElementById('adminActiveThemesBody'),
+    activeThemes,
+    'No active or scheduled room themes yet. Build one below!',
+    today
+  );
+  renderThemeRowsInto(
+    document.getElementById('adminArchivedThemesBody'),
+    archivedThemes,
+    'No archived themes yet.',
+    today
+  );
+}
+
+async function extractThemePackageFromFilenames(filenames, labelDesc) {
+  if (!filenames || !filenames.length) return;
+  showThemeImageStatus(`Building theme package from ${labelDesc}...`, false);
+  try {
+    const res = await apiFetch('/api/themes/extract-package', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filenames })
+    });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showThemeImageStatus(data.error || 'Could not extract theme package.', true);
+      return;
+    }
+    const pkg = data.suggestedPackage || {};
+    applyThemePackageToForm(pkg, { fillNameIfEmpty: true });
+    const via = pkg.extractor === 'gemini' ? 'Gemini AI' : 'local Pillow analysis';
+    showThemeImageStatus(`Built editable theme package from ${labelDesc} via ${via}. Tweak any color or font below!`, false);
+  } catch (err) {
+    showThemeImageStatus(`Theme extraction error: ${err.message}`, true);
+  }
+}
+
+async function handleThemeImageUploads(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length) return;
+  const remaining = Math.max(0, 10 - currentThemeAssets.length);
+  if (remaining <= 0) {
+    showThemeImageStatus('Maximum of 10 graphics per theme reached. Remove a graphic to upload another.', true);
+    return;
+  }
+  const batch = files.slice(0, remaining);
+  const slot = document.getElementById('themeUploadSlotSelect').value || 'background';
+  const baseLabel = document.getElementById('themeUploadLabelInput').value.trim() || getSlotMeta(slot).defaultLabel;
+  const shouldAutoExtract = currentThemeAssets.length === 0 || slot === 'background';
+
+  let uploadedCount = 0;
+  let lastPkg = null;
+  for (let i = 0; i < batch.length; i++) {
+    const file = batch[i];
+    const isLast = i === batch.length - 1;
+    const itemLabel = batch.length > 1 ? `${baseLabel} ${i + 1}` : baseLabel;
+    showThemeImageStatus(`Uploading "${file.name}" (${i + 1}/${batch.length})...`, false);
+    const form = new FormData();
+    form.append('file', file);
+    form.append('slot', slot);
+    form.append('label', itemLabel);
+    form.append('extract', (shouldAutoExtract && isLast) ? '1' : '0');
+    try {
+      const res = await apiFetch('/api/themes/upload-image', { method: 'POST', body: form });
+      if (res.status === 401) { handleAuthExpired(); return; }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showThemeImageStatus(data.error || `Could not process "${file.name}".`, true);
+        continue;
+      }
+      const asset = data.asset || {
+        slot,
+        label: itemLabel,
+        filename: data.bgImageFilename,
+        url: data.bgImageUrl
+      };
+      currentThemeAssets.push(asset);
+      uploadedCount += 1;
+      if (data.suggestedPackage) lastPkg = data.suggestedPackage;
+    } catch (err) {
+      showThemeImageStatus(`Image upload error: ${err.message}`, true);
+    }
+  }
+
+  renderThemeAssetsList();
+  renderThemeLivePreview();
+
+  if (uploadedCount > 0) {
+    if (lastPkg) {
+      applyThemePackageToForm(lastPkg, { fillNameIfEmpty: true });
+      const via = lastPkg.extractor === 'gemini' ? 'Gemini AI' : 'local Pillow analysis';
+      showThemeImageStatus(`Uploaded ${uploadedCount} graphic(s) into "${getSlotMeta(slot).label}" and built an editable theme package via ${via}.`, false);
+    } else {
+      showThemeImageStatus(`Uploaded ${uploadedCount} graphic(s) into "${getSlotMeta(slot).label}". Click "Build Theme" anytime to extract colors & fonts.`, false);
+    }
+  }
+}
+
+function openArchiveThemeModal(themeId) {
+  const t = themesList.find(item => item.id === themeId);
+  if (!t) return;
+  activeArchiveThemeId = themeId;
+  document.getElementById('archiveThemeError').classList.add('hidden');
+  document.getElementById('archiveThemeSummary').textContent = `${t.name} · ${formatDateShort(t.startDate)} – ${formatDateShort(t.endDate)}`;
+  document.getElementById('archiveThemeEndDateInput').value = getChurchTodayStr();
+  document.getElementById('archiveThemeModal').classList.remove('hidden');
+}
+
+function openUnarchiveThemeModal(themeId) {
+  const t = themesList.find(item => item.id === themeId);
+  if (!t) return;
+  activeUnarchiveThemeId = themeId;
+  const today = getChurchTodayStr();
+  document.getElementById('unarchiveThemeError').classList.add('hidden');
+  document.getElementById('unarchiveThemeSummary').textContent = `${t.name} (Previously ${formatDateShort(t.startDate)} – ${formatDateShort(t.endDate)})`;
+  document.getElementById('unarchiveThemeStartInput').value = today;
+  document.getElementById('unarchiveThemeEndInput').value = addDaysDateStr(today, 6);
+  document.getElementById('unarchiveThemeModal').classList.remove('hidden');
+}
+
+// Theme Builder Event Listeners
+document.getElementById('themeStarterButtons').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-starter-theme]');
+  if (!btn) return;
+  const preset = starterThemePresets.find(p => p.id === btn.getAttribute('data-starter-theme'));
+  if (!preset) return;
+  applyThemePackageToForm(preset, { forceMeta: !document.getElementById('themeEditId').value });
+  showAdminToast(`Applied "${preset.label}" starter palette & fonts.`);
+});
+
+document.querySelectorAll('[data-swatch-target]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    activeSwatchTarget = btn.getAttribute('data-swatch-target');
+    document.querySelectorAll('[data-swatch-target]').forEach(b => {
+      b.className = b.getAttribute('data-swatch-target') === activeSwatchTarget
+        ? 'px-2 py-0.5 rounded bg-indigo-600 text-white font-semibold'
+        : 'px-2 py-0.5 rounded text-slate-300 hover:text-white font-semibold';
+    });
+    renderThemeExtractedSwatches();
+  });
+});
+
+document.getElementById('themeExtractedSwatches').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-extracted-hex]');
+  if (!btn) return;
+  const hex = btn.getAttribute('data-extracted-hex');
+  if (activeSwatchTarget === 'banner') {
+    document.getElementById('themeBannerPicker').value = hex;
+    document.getElementById('themeBannerHex').value = hex;
+  } else if (activeSwatchTarget === 'accent') {
+    document.getElementById('themeAccentPicker').value = hex;
+    document.getElementById('themeAccentHex').value = hex;
+  } else if (activeSwatchTarget === 'card') {
+    document.getElementById('themeCardBgPicker').value = hex;
+    document.getElementById('themeCardBgHex').value = hex;
+  } else if (activeSwatchTarget === 'overlay') {
+    document.getElementById('themePageBgPicker').value = hex;
+    document.getElementById('themePageBgHex').value = hex;
+  }
+  renderThemeLivePreview();
+});
+
+document.querySelectorAll('[data-guide-slot]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const slotId = btn.getAttribute('data-guide-slot');
+    const sel = document.getElementById('themeUploadSlotSelect');
+    if (sel) sel.value = slotId;
+    syncUploadLabelForSlot(slotId, false);
+    highlightGuideSlot(slotId);
+  });
+});
+
+document.getElementById('themeUploadSlotSelect').addEventListener('change', (e) => {
+  const slotId = e.target.value;
+  syncUploadLabelForSlot(slotId, false);
+  highlightGuideSlot(slotId);
+});
+
+document.getElementById('themeImageInput').addEventListener('change', (e) => {
+  handleThemeImageUploads(e.target.files);
+  e.target.value = '';
+});
+const themeDropZone = document.getElementById('themeImageDropZone');
+themeDropZone.addEventListener('dragover', (e) => { e.preventDefault(); themeDropZone.classList.add('border-indigo-500'); });
+themeDropZone.addEventListener('dragleave', () => themeDropZone.classList.remove('border-indigo-500'));
+themeDropZone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  themeDropZone.classList.remove('border-indigo-500');
+  handleThemeImageUploads(e.dataTransfer.files);
+});
+
+document.getElementById('themeExtractAllBtn').addEventListener('click', () => {
+  if (!currentThemeAssets.length) return;
+  extractThemePackageFromFilenames(
+    currentThemeAssets.map(a => a.filename),
+    currentThemeAssets.length > 1 ? `all ${currentThemeAssets.length} graphics` : `"${currentThemeAssets[0].label}"`
+  );
+});
+
+document.getElementById('themeAssetsList').addEventListener('input', (e) => {
+  const idxStr = e.target.getAttribute('data-asset-label');
+  if (idxStr !== null) {
+    const idx = Number(idxStr);
+    if (currentThemeAssets[idx]) currentThemeAssets[idx].label = e.target.value;
+  }
+});
+
+document.getElementById('themeAssetsList').addEventListener('change', (e) => {
+  const idxStr = e.target.getAttribute('data-asset-slot');
+  if (idxStr !== null) {
+    const idx = Number(idxStr);
+    if (currentThemeAssets[idx]) {
+      const oldSlot = currentThemeAssets[idx].slot;
+      const newSlot = e.target.value;
+      currentThemeAssets[idx].slot = newSlot;
+      if (!currentThemeAssets[idx].label || currentThemeAssets[idx].label === getSlotMeta(oldSlot).defaultLabel) {
+        currentThemeAssets[idx].label = getSlotMeta(newSlot).defaultLabel;
+        renderThemeAssetsList();
+      }
+      renderThemeLivePreview();
+    }
+  }
+});
+
+document.getElementById('themeAssetsList').addEventListener('click', (e) => {
+  const extBtn = e.target.closest('[data-asset-extract]');
+  if (extBtn) {
+    const idx = Number(extBtn.getAttribute('data-asset-extract'));
+    const asset = currentThemeAssets[idx];
+    if (asset) extractThemePackageFromFilenames([asset.filename], `"${asset.label || asset.slot}"`);
+    return;
+  }
+  const remBtn = e.target.closest('[data-asset-remove]');
+  if (remBtn) {
+    const idx = Number(remBtn.getAttribute('data-asset-remove'));
+    currentThemeAssets.splice(idx, 1);
+    if (!currentThemeAssets.length) {
+      currentThemeExtractedPalette = [];
+      showThemeImageStatus('');
+      renderThemeExtractedSwatches();
+    }
+    renderThemeAssetsList();
+    renderThemeLivePreview();
+  }
+});
+
+document.getElementById('themeApplyAllRoomsCheck').addEventListener('change', () => renderThemeRoomChecklist());
+document.getElementById('themeSelectAllRoomsBtn').addEventListener('click', () => renderThemeRoomChecklist(roomsList.map(r => r.id)));
+document.getElementById('themeClearRoomsBtn').addEventListener('click', () => renderThemeRoomChecklist([]));
+document.getElementById('themeResetFormBtn').addEventListener('click', resetThemeForm);
+
+[
+  ['themeBannerPicker', 'themeBannerHex'],
+  ['themeAccentPicker', 'themeAccentHex'],
+  ['themeCardBgPicker', 'themeCardBgHex'],
+  ['themePageBgPicker', 'themePageBgHex']
+].forEach(([pId, hId]) => {
+  document.getElementById(pId).addEventListener('input', (e) => {
+    document.getElementById(hId).value = e.target.value;
+    renderThemeLivePreview();
+  });
+  document.getElementById(hId).addEventListener('input', (e) => {
+    if (/^#[0-9a-f]{6}$/i.test(e.target.value.trim())) {
+      document.getElementById(pId).value = e.target.value.trim();
+    }
+    renderThemeLivePreview();
+  });
+});
+
+['themeCustomBadgeInput', 'themeOverrideBannerCheck', 'themeReplaceChurchLogoCheck', 'themeCardSurfaceSelect', 'themeCardOpacityInput', 'themeOverlayOpacityInput', 'themeFontHeadingSelect', 'themeFontBodySelect'].forEach(id => {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.addEventListener('input', renderThemeLivePreview);
+  node.addEventListener('change', () => {
+    if (id === 'themeCardSurfaceSelect') {
+      const surf = node.value;
+      const defaultHex = surf === 'light' ? '#ffffff' : '#1e293b';
+      document.getElementById('themeCardBgPicker').value = defaultHex;
+      document.getElementById('themeCardBgHex').value = defaultHex;
+    }
+    renderThemeLivePreview();
+  });
+});
+
+document.getElementById('themeBuilderForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('themeEditId').value.trim();
+  const editVer = document.getElementById('themeEditVersion').value.trim();
+  const applyAllRooms = document.getElementById('themeApplyAllRoomsCheck').checked;
+  const roomIds = applyAllRooms
+    ? []
+    : [...document.querySelectorAll('#themeRoomChecklistWrap input[data-theme-room-check]:checked')].map(i => i.value);
+
+  const bannerBg = document.getElementById('themeBannerHex').value.trim();
+  const pageBg = document.getElementById('themePageBgHex').value.trim();
+  const firstBgAsset = currentThemeAssets.find(a => a.slot === 'background');
+  const payload = {
+    name: document.getElementById('themeNameInput').value.trim(),
+    customBadge: document.getElementById('themeCustomBadgeInput').value.trim(),
+    startDate: document.getElementById('themeStartDateInput').value,
+    endDate: document.getElementById('themeEndDateInput').value,
+    applyAllRooms,
+    roomIds,
+    overrideAgeBanner: document.getElementById('themeOverrideBannerCheck').checked,
+    replaceChurchLogo: document.getElementById('themeReplaceChurchLogoCheck').checked,
+    bannerBg,
+    bannerText: pickAutoTextColor(bannerBg),
+    accentColor: document.getElementById('themeAccentHex').value.trim(),
+    cardSurface: document.getElementById('themeCardSurfaceSelect').value,
+    cardBg: document.getElementById('themeCardBgHex').value.trim(),
+    cardOpacity: Number(document.getElementById('themeCardOpacityInput').value || 84) / 100,
+    pageBg,
+    bgOverlayColor: pageBg,
+    bgOverlayOpacity: Number(document.getElementById('themeOverlayOpacityInput').value || 45) / 100,
+    fontHeading: document.getElementById('themeFontHeadingSelect').value,
+    fontBody: document.getElementById('themeFontBodySelect').value,
+    bgImageFilename: firstBgAsset ? firstBgAsset.filename : null,
+    assets: currentThemeAssets.map((a, idx) => ({
+      slot: a.slot,
+      label: (a.label || '').trim() || getSlotMeta(a.slot).defaultLabel,
+      filename: a.filename,
+      sortOrder: idx
+    })),
+    extractedPalette: currentThemeExtractedPalette
+  };
+  if (editId && editVer) payload.version = Number(editVer);
+
+  const url = editId ? `/api/themes/${editId}` : '/api/themes';
+  const method = editId ? 'PATCH' : 'POST';
+  const res = await apiFetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not save room theme.', { isError: true });
+    return;
+  }
+  resetThemeForm();
+  lastStateEtag = null;
+  await fetchServerState(true);
+  await fetchThemesDetailed();
+  const overlapNote = (data.overlaps && data.overlaps.length)
+    ? ` Note: overlaps "${data.overlaps[0].name}" on shared room(s).`
+    : '';
+  showAdminToast(`${editId ? 'Updated' : 'Created'} theme "${data.theme.name}".${overlapNote}`);
+});
+
+async function handleThemeTableClick(e) {
+  const editBtn = e.target.closest('[data-theme-edit]');
+  if (editBtn) {
+    const t = themesList.find(item => item.id === Number(editBtn.getAttribute('data-theme-edit')));
+    if (t) {
+      populateThemeFormForEdit(t, false);
+      const formEl = document.getElementById('themeBuilderForm');
+      if (formEl && formEl.scrollIntoView) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return;
+  }
+  const dupBtn = e.target.closest('[data-theme-dup]');
+  if (dupBtn) {
+    const t = themesList.find(item => item.id === Number(dupBtn.getAttribute('data-theme-dup')));
+    if (t) {
+      populateThemeFormForEdit(t, true);
+      const formEl = document.getElementById('themeBuilderForm');
+      if (formEl && formEl.scrollIntoView) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    return;
+  }
+  const archBtn = e.target.closest('[data-theme-archive]');
+  if (archBtn) {
+    openArchiveThemeModal(Number(archBtn.getAttribute('data-theme-archive')));
+    return;
+  }
+  const unarchBtn = e.target.closest('[data-theme-unarchive]');
+  if (unarchBtn) {
+    openUnarchiveThemeModal(Number(unarchBtn.getAttribute('data-theme-unarchive')));
+    return;
+  }
+  const delBtn = e.target.closest('[data-theme-delete]');
+  if (delBtn) {
+    const tid = Number(delBtn.getAttribute('data-theme-delete'));
+    const t = themesList.find(item => item.id === tid);
+    if (!t) return;
+    if (!window.confirm(`Permanently delete theme "${t.name}"?`)) return;
+    const res = await apiFetch(`/api/themes/${tid}`, { method: 'DELETE' });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    if (!res.ok) { showAdminToast('Could not delete theme.', { isError: true }); return; }
+    lastStateEtag = null;
+    await fetchServerState(true);
+    await fetchThemesDetailed();
+    showAdminToast(`Deleted theme "${t.name}".`);
+  }
+}
+
+document.getElementById('adminActiveThemesBody').addEventListener('click', handleThemeTableClick);
+document.getElementById('adminArchivedThemesBody').addEventListener('click', handleThemeTableClick);
+
+function setupCollapsiblePanels() {
+  const togglePanel = (bodyId) => {
+    const body = document.getElementById(bodyId);
+    if (!body) return;
+    const willOpen = body.classList.contains('hidden');
+    body.classList.toggle('hidden', !willOpen);
+    document.querySelectorAll(`[data-collapse-toggle="${bodyId}"]`).forEach(btn => {
+      btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      const lbl = btn.querySelector('[data-collapse-label]');
+      if (lbl) lbl.textContent = willOpen ? 'Collapse' : 'Expand';
+      const chev = btn.querySelector('[data-collapse-chevron]');
+      if (chev) chev.classList.toggle('rotate-180', willOpen);
+    });
+  };
+
+  document.querySelectorAll('[data-collapse-header]').forEach(hdr => {
+    hdr.addEventListener('click', (e) => {
+      // Let interactive controls inside the header (like Refresh) work without toggling unless it's the toggle button itself
+      const clickedToggle = e.target.closest('[data-collapse-toggle]');
+      if (!clickedToggle && e.target.closest('button, a, input, select, label')) return;
+      togglePanel(hdr.getAttribute('data-collapse-header'));
+    });
+  });
+}
+
+document.getElementById('closeArchiveThemeModalBtn').addEventListener('click', () => document.getElementById('archiveThemeModal').classList.add('hidden'));
+document.getElementById('cancelArchiveThemeModalBtn').addEventListener('click', () => document.getElementById('archiveThemeModal').classList.add('hidden'));
+document.getElementById('archiveThemeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeArchiveThemeId) return;
+  const errEl = document.getElementById('archiveThemeError');
+  errEl.classList.add('hidden');
+  const prevTheme = themesList.find(t => t.id === activeArchiveThemeId);
+  const endDateVal = document.getElementById('archiveThemeEndDateInput').value || getChurchTodayStr();
+  const res = await apiFetch(`/api/themes/${activeArchiveThemeId}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endDate: endDateVal })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not archive theme.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  const archivedId = activeArchiveThemeId;
+  document.getElementById('archiveThemeModal').classList.add('hidden');
+  activeArchiveThemeId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  await fetchThemesDetailed();
+  showAdminToast(`Archived theme "${data.theme.name}" (ended ${data.theme.endDate}).`, {
+    onUndo: prevTheme ? async () => {
+      const undoRes = await apiFetch(`/api/themes/${archivedId}/unarchive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startDate: prevTheme.startDate, endDate: prevTheme.endDate })
+      });
+      if (undoRes.ok) {
+        lastStateEtag = null;
+        await fetchServerState(true);
+        await fetchThemesDetailed();
+      }
+    } : null
+  });
+});
+
+document.getElementById('closeUnarchiveThemeModalBtn').addEventListener('click', () => document.getElementById('unarchiveThemeModal').classList.add('hidden'));
+document.getElementById('cancelUnarchiveThemeModalBtn').addEventListener('click', () => document.getElementById('unarchiveThemeModal').classList.add('hidden'));
+document.getElementById('unarchiveThemeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeUnarchiveThemeId) return;
+  const errEl = document.getElementById('unarchiveThemeError');
+  errEl.classList.add('hidden');
+  const startDate = document.getElementById('unarchiveThemeStartInput').value;
+  const endDate = document.getElementById('unarchiveThemeEndInput').value;
+  const res = await apiFetch(`/api/themes/${activeUnarchiveThemeId}/unarchive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ startDate, endDate })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not restore theme.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  document.getElementById('unarchiveThemeModal').classList.add('hidden');
+  activeUnarchiveThemeId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  await fetchThemesDetailed();
+  showAdminToast(`Restored theme "${data.theme.name}" (${startDate} – ${endDate}).`);
+});
+
 (async function init() {
+  setupNoAutofillGuards();
+  setupCollapsiblePanels();
   const params = new URLSearchParams(window.location.search);
+  const resetToken = params.get('reset');
   if (params.get('kiosk') === '1') {
     setLiveClock(true);
     setKioskMode(true, { hideExit: true });
   }
   await Promise.all([checkAuthStatus(), fetchServerState(true)]);
-  // Tick live clock & countdowns every 5 seconds on the iPad without hitting the network
+  if (resetToken && params.get('kiosk') !== '1') {
+    await startPasswordRecoveryFlow(resetToken);
+  }
+  // Tick live clock, countdowns & overnight blackout check every 5 seconds without hitting the network
   setInterval(() => {
-    if (currentTab === 'display' && useLiveClock) renderDisplay();
+    if (currentTab === 'display' && (useLiveClock || isKioskMode)) renderDisplay();
+    if (currentTab === 'admin' && activeAdminSubTab === 'settings') updateOvernightLiveStatusUI();
   }, 5000);
   // Poll server every 15 seconds using ETag (304 Not Modified when unchanged)
   setInterval(() => {

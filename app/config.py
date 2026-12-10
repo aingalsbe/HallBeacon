@@ -71,18 +71,37 @@ def load_config(overrides=None):
         "TRUST_CLOUDFLARE": trust_cloudflare,
         "INITIAL_ADMIN_USERNAME": os.environ.get("INITIAL_ADMIN_USERNAME", "admin").strip().lower(),
         "INITIAL_ADMIN_DISPLAY_NAME": os.environ.get("INITIAL_ADMIN_DISPLAY_NAME", "Primary Admin").strip(),
+        "INITIAL_ADMIN_EMAIL": os.environ.get("INITIAL_ADMIN_EMAIL", "").strip().lower(),
         "INITIAL_ADMIN_PASSWORD_HASH": os.environ.get("INITIAL_ADMIN_PASSWORD_HASH", "").strip(),
         "INITIAL_ADMIN_PASSWORD": initial_admin_password,
         "LOGIN_USER_MAX_ATTEMPTS": int(os.environ.get("LOGIN_USER_MAX_ATTEMPTS", "5")),
         "LOGIN_IP_MAX_ATTEMPTS": int(os.environ.get("LOGIN_IP_MAX_ATTEMPTS", "15")),
         "LOGIN_LOCKOUT_SECONDS": int(os.environ.get("LOGIN_LOCKOUT_SECONDS", "900")),
         "MIN_PASSWORD_LENGTH": int(os.environ.get("MIN_PASSWORD_LENGTH", "10")),
+        "PASSWORD_RESET_TTL_MINUTES": int(os.environ.get("PASSWORD_RESET_TTL_MINUTES", "60")),
+        "APP_BASE_URL": os.environ.get("APP_BASE_URL", "").strip().rstrip("/"),
+        "RESEND_API_KEY": os.environ.get("RESEND_API_KEY", "").strip(),
+        "RESEND_API_URL": os.environ.get("RESEND_API_URL", "https://api.resend.com/emails").strip(),
+        "EMAIL_FROM": os.environ.get("EMAIL_FROM", "").strip(),
+        "EMAIL_FROM_NAME": os.environ.get("EMAIL_FROM_NAME", "").strip(),
+        "SMTP_HOST": os.environ.get("SMTP_HOST", "").strip(),
+        "SMTP_PORT": int(os.environ.get("SMTP_PORT", "587")),
+        "SMTP_USERNAME": os.environ.get("SMTP_USERNAME", "").strip(),
+        "SMTP_PASSWORD": os.environ.get("SMTP_PASSWORD", ""),
+        "SMTP_FROM_EMAIL": os.environ.get("SMTP_FROM_EMAIL", "").strip(),
+        "SMTP_FROM_NAME": os.environ.get("SMTP_FROM_NAME", "LBC Classroom Signs").strip(),
+        "SMTP_USE_TLS": _parse_bool(os.environ.get("SMTP_USE_TLS"), default=True),
+        "SMTP_USE_SSL": _parse_bool(os.environ.get("SMTP_USE_SSL"), default=False),
+        "SMTP_TIMEOUT_SECONDS": int(os.environ.get("SMTP_TIMEOUT_SECONDS", "10")),
         "DATA_DIR": data_dir,
+        "THEME_ASSETS_DIR": data_dir / "theme_assets",
         "DB_PATH": db_path,
         "LEGACY_JSON_PATH": legacy_json_path,
         "CHURCH_TIMEZONE": os.environ.get("CHURCH_TIMEZONE", "America/Chicago"),
-        "BUILD_ID": os.environ.get("BUILD_ID", "v1.0.1"),
-        "MAX_CONTENT_LENGTH": 5 * 1024 * 1024,
+        "BUILD_ID": os.environ.get("BUILD_ID", "v1.1.0"),
+        "MAX_CONTENT_LENGTH": 10 * 1024 * 1024,
+        "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", "").strip(),
+        "GEMINI_THEME_MODEL": os.environ.get("GEMINI_THEME_MODEL", "gemini-4-hydrogen").strip(),
     }
 
     if overrides:
@@ -91,6 +110,14 @@ def load_config(overrides=None):
             config["INITIAL_ADMIN_PASSWORD"] = overrides["ADMIN_PASSWORD"]
         if "DB_PATH" in overrides:
             config["DB_PATH"] = Path(overrides["DB_PATH"])
+            if "THEME_ASSETS_DIR" not in overrides and "DATA_DIR" not in overrides:
+                config["THEME_ASSETS_DIR"] = config["DB_PATH"].parent / "theme_assets"
+        if "DATA_DIR" in overrides:
+            config["DATA_DIR"] = Path(overrides["DATA_DIR"])
+            if "THEME_ASSETS_DIR" not in overrides:
+                config["THEME_ASSETS_DIR"] = config["DATA_DIR"] / "theme_assets"
+        if "THEME_ASSETS_DIR" in overrides:
+            config["THEME_ASSETS_DIR"] = Path(overrides["THEME_ASSETS_DIR"])
         if "LEGACY_JSON_PATH" in overrides and overrides["LEGACY_JSON_PATH"] is not None:
             config["LEGACY_JSON_PATH"] = Path(overrides["LEGACY_JSON_PATH"])
         if "APP_ENV" in overrides:

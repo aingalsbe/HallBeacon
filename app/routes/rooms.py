@@ -29,6 +29,7 @@ def create_room():
 
     name = str(body.get("name") or f"Room {room_id}").strip()[:120]
     note = str(body.get("note") or "").strip()[:240]
+    force_unoccupied = 1 if body.get("forceUnoccupied") else 0
 
     db = get_db()
     default_ag = body.get("defaultAgeGroupId")
@@ -55,10 +56,11 @@ def create_room():
         with write_transaction(db):
             db.execute(
                 """
-                INSERT INTO rooms (id, name, note, default_age_group_id, override_age_group_id, version, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
+                INSERT INTO rooms
+                    (id, name, note, default_age_group_id, override_age_group_id, force_unoccupied, version, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
                 """,
-                (room_id, name, note, default_ag, override_ag, now),
+                (room_id, name, note, default_ag, override_ag, force_unoccupied, now),
             )
             state_version = bump_state_version(db)
             log_audit(db, action="room_created", target_type="room", target_id=room_id, details={"name": name})
@@ -127,16 +129,20 @@ def update_room(room_id: str):
                     return jsonify({"error": f"Unknown overrideAgeGroupId: {val!r}"}), 400
                 override_ag = resolved
 
+        force_unoccupied = existing["force_unoccupied"]
+        if "forceUnoccupied" in body:
+            force_unoccupied = 1 if body["forceUnoccupied"] else 0
+
         now = utc_now_iso()
         new_version = existing["version"] + 1
         db.execute(
             """
             UPDATE rooms
             SET name = ?, note = ?, default_age_group_id = ?, override_age_group_id = ?,
-                version = ?, updated_at = ?
+                force_unoccupied = ?, version = ?, updated_at = ?
             WHERE id = ?
             """,
-            (name, note, default_ag, override_ag, new_version, now, room_id),
+            (name, note, default_ag, override_ag, force_unoccupied, new_version, now, room_id),
         )
         state_version = bump_state_version(db)
         log_audit(
@@ -210,3 +216,71 @@ def clear_all_notices():
             state_version = get_state_version(db)
 
     return jsonify({"ok": True, "clearedCount": cleared, "stateVersion": state_version})
+
+
+@rooms_bp.route("/api/rooms/unoccupied", methods=["POST"])
+@require_admin
+def bulk_set_rooms_unoccupied():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+    if "unoccupied" not in body:
+        return jsonify({"error": "unoccupied (boolean) is required"}), 400
+
+    target_state = 1 if bool(body.get("unoccupied")) else 0
+    apply_all = bool(body.get("all"))
+    raw_room_ids = body.get("roomIds")
+
+    if not apply_all:
+        if not isinstance(raw_room_ids, list) or not raw_room_ids:
+            return jsonify({"error": "Provide either all=true or a non-empty roomIds array"}), 400
+        room_ids = [str(r or "").strip() for r in raw_room_ids if str(r or "").strip()]
+        if not room_ids:
+            return jsonify({"error": "Provide at least one valid room ID"}), 400
+    else:
+        room_ids = []
+
+    db = get_db()
+    now = utc_now_iso()
+    with write_transaction(db):
+        if apply_all:
+            cur = db.execute(
+                "UPDATE rooms SET force_unoccupied = ?, version = version + 1, updated_at = ?",
+                (target_state, now),
+            )
+            updated_count = cur.rowcount
+            target_id = "all"
+        else:
+            placeholders = ",".join("?" for _ in room_ids)
+            cur = db.execute(
+                f"UPDATE rooms SET force_unoccupied = ?, version = version + 1, updated_at = ? WHERE id IN ({placeholders})",
+                [target_state, now, *room_ids],
+            )
+            updated_count = cur.rowcount
+            target_id = ",".join(room_ids[:10]) + ("..." if len(room_ids) > 10 else "")
+
+        state_version = bump_state_version(db)
+        log_audit(
+            db,
+            action="rooms_unoccupied_updated",
+            target_type="room",
+            target_id=target_id,
+            details={
+                "unoccupied": bool(target_state),
+                "all": apply_all,
+                "updatedCount": updated_count,
+                "roomIds": None if apply_all else room_ids,
+            },
+        )
+        rows = db.execute("SELECT * FROM rooms").fetchall()
+        rooms = sorted((serialize_room(r) for r in rows), key=lambda r: natural_sort_key(r["id"]))
+
+    return jsonify(
+        {
+            "ok": True,
+            "unoccupied": bool(target_state),
+            "updatedCount": updated_count,
+            "rooms": rooms,
+            "stateVersion": state_version,
+        }
+    )

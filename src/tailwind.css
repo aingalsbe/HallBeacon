@@ -2,10 +2,58 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Self-hosted curated display fonts (zero external CDNs, 100% offline iPad safe) */
+@font-face {
+  font-family: "LBC Fredoka";
+  src: url("/assets/fonts/fredoka-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "LBC Oswald";
+  src: url("/assets/fonts/oswald-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "LBC Montserrat";
+  src: url("/assets/fonts/montserrat-extrabold.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "LBC Merriweather";
+  src: url("/assets/fonts/merriweather-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "LBC Caveat";
+  src: url("/assets/fonts/caveat-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
+}
+
+/* Active Room Theme custom font hooks */
+#ipadFrame.has-room-theme {
+  font-family: var(--theme-font-body, inherit);
+}
+#ipadFrame.has-room-theme #roomTitle,
+#ipadFrame.has-room-theme #currentClass,
+#ipadFrame.has-room-theme #unoccupiedTitle,
+#ipadFrame.has-room-theme #displayTime {
+  font-family: var(--theme-font-heading, inherit);
 }
 
 /* ==========================================================================
@@ -145,6 +193,30 @@ body.kiosk-mode #currentClass {
   text-wrap: balance;
 }
 
+body.kiosk-mode #unoccupiedStateBox {
+  gap: clamp(0.9rem, 2.5vmin, 2rem);
+}
+
+body.kiosk-mode #unoccupiedIconWrap {
+  width: clamp(4.25rem, 12vmin, 9rem);
+  height: clamp(4.25rem, 12vmin, 9rem);
+  border-radius: clamp(1rem, 2.5vmin, 2rem);
+}
+
+body.kiosk-mode #unoccupiedIconSvg {
+  width: clamp(2.5rem, 7vmin, 5.25rem);
+  height: clamp(2.5rem, 7vmin, 5.25rem);
+}
+
+body.kiosk-mode #unoccupiedTitle {
+  font-size: clamp(2.25rem, 8.2vmin, 6.75rem);
+  line-height: 1.05;
+}
+
+body.kiosk-mode #unoccupiedSubtitle {
+  font-size: clamp(1rem, 2.8vmin, 2.15rem);
+}
+
 body.kiosk-mode #currentMetaRow {
   font-size: clamp(1.05rem, 3vmin, 2.4rem);
   column-gap: clamp(1.5rem, 4.5vmin, 4rem);
@@ -188,6 +260,20 @@ body.kiosk-mode #displayFooter {
   padding-top: 0;
 }
 
+body.kiosk-mode #displayLogo,
+body.kiosk-mode #themeEventLogo {
+  height: clamp(2.25rem, 5.5vmin, 4.25rem);
+  width: auto;
+  opacity: 0.92;
+}
+
+body.kiosk-mode #themeCornerGraphic {
+  max-height: clamp(3.5rem, 12vmin, 9rem);
+  max-width: 24vw;
+  bottom: max(clamp(0.75rem, 2vmin, 1.5rem), env(safe-area-inset-bottom, 0px));
+  right: max(clamp(1.25rem, 3.5vw, 3.5rem), env(safe-area-inset-right, 0px));
+}
+
 /* Compact landscape screens (e.g. 8" tablets, 720p displays) */
 @media (max-height: 620px) {
   body.kiosk-mode #ageBanner {
@@ -210,6 +296,15 @@ body.kiosk-mode #displayFooter {
 
   body.kiosk-mode #upNextCard {
     padding: clamp(0.7rem, 1.8vmin, 1.15rem) clamp(1.1rem, 2.8vmin, 2rem);
+  }
+
+  body.kiosk-mode #displayLogo,
+  body.kiosk-mode #themeEventLogo {
+    height: clamp(1.75rem, 4.2vmin, 2.75rem);
+  }
+
+  body.kiosk-mode #themeCornerGraphic {
+    max-height: clamp(2.5rem, 9vmin, 5rem);
   }
 }
 

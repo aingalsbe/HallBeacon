@@ -4,10 +4,14 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from app.db import get_db, utc_now_iso, write_transaction
 from app.routes.auth import require_super_admin
+from app.security import get_user_lockout_map, unlock_user_account
 from app.services.audit import log_audit
+from app.services.mailer import EmailDeliveryError, get_email_provider, is_smtp_configured, send_recovery_email
 from app.services.users import (
     VALID_ROLES,
+    create_password_reset_token,
     hash_password,
+    normalize_email,
     normalize_username,
     serialize_user,
     validate_password_strength,
@@ -24,7 +28,16 @@ def list_users():
     rows = db.execute(
         "SELECT * FROM users ORDER BY CASE role WHEN 'super_admin' THEN 0 ELSE 1 END, username ASC"
     ).fetchall()
-    return jsonify({"users": [serialize_user(r) for r in rows]})
+    lockouts = get_user_lockout_map(db)
+    provider = get_email_provider(current_app.config)
+    return jsonify(
+        {
+            "users": [serialize_user(r, lockouts.get(r["username"].lower())) for r in rows],
+            "smtpConfigured": provider is not None,
+            "emailProvider": provider,
+            "resetTtlMinutes": int(current_app.config.get("PASSWORD_RESET_TTL_MINUTES", 60)),
+        }
+    )
 
 
 @users_bp.route("/api/users", methods=["POST"])
@@ -49,6 +62,10 @@ def create_user():
     if not display_name:
         return jsonify({"error": "Display name is required"}), 400
 
+    email = normalize_email(body.get("email"))
+    if email is None:
+        return jsonify({"error": "Invalid email address format"}), 400
+
     role = str(body.get("role") or "admin").strip().lower()
     if role not in VALID_ROLES:
         return jsonify({"error": "Role must be 'admin' or 'super_admin'"}), 400
@@ -68,10 +85,10 @@ def create_user():
             cur = db.execute(
                 """
                 INSERT INTO users
-                    (username, display_name, password_hash, role, is_active, must_change_password, created_at)
-                VALUES (?, ?, ?, ?, 1, ?, ?)
+                    (username, display_name, email, password_hash, role, is_active, must_change_password, session_version, created_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?)
                 """,
-                (username, display_name, hash_password(password), role, must_change, now),
+                (username, display_name, email, hash_password(password), role, must_change, now),
             )
             new_id = cur.lastrowid
             log_audit(
@@ -79,7 +96,7 @@ def create_user():
                 action="user_created",
                 target_type="user",
                 target_id=str(new_id),
-                details={"username": username, "displayName": display_name, "role": role},
+                details={"username": username, "displayName": display_name, "email": email, "role": role},
             )
             row = db.execute("SELECT * FROM users WHERE id = ?", (new_id,)).fetchone()
     except sqlite3.IntegrityError:
@@ -106,6 +123,12 @@ def update_user(user_id: int):
             display_name = str(body["displayName"] or "").strip()[:80]
             if not display_name:
                 return jsonify({"error": "Display name cannot be empty"}), 400
+
+        email = existing["email"] if "email" in existing.keys() else ""
+        if "email" in body:
+            email = normalize_email(body.get("email"))
+            if email is None:
+                return jsonify({"error": "Invalid email address format"}), 400
 
         role = existing["role"]
         if "role" in body:
@@ -150,13 +173,21 @@ def update_user(user_id: int):
             if "mustChangePassword" not in body:
                 must_change = 1
 
+        unlocked = False
+        if body.get("unlock"):
+            unlock_res = unlock_user_account(db, existing["username"], in_transaction=True)
+            unlocked = bool(unlock_res["clearedUserBucket"] or unlock_res["clearedIpBucket"])
+
+        bump_sess = password_reset or (role != existing["role"]) or (is_active != existing["is_active"])
+        session_version = (existing["session_version"] if "session_version" in existing.keys() else 1) + (1 if bump_sess else 0)
+
         db.execute(
             """
             UPDATE users
-            SET display_name = ?, role = ?, is_active = ?, must_change_password = ?, password_hash = ?
+            SET display_name = ?, email = ?, role = ?, is_active = ?, must_change_password = ?, password_hash = ?, session_version = ?
             WHERE id = ?
             """,
-            (display_name, role, is_active, must_change, password_hash, user_id),
+            (display_name, email, role, is_active, must_change, password_hash, session_version, user_id),
         )
         log_audit(
             db,
@@ -165,11 +196,144 @@ def update_user(user_id: int):
             target_id=str(user_id),
             details={
                 "username": existing["username"],
+                "email": email,
                 "role": role,
                 "isActive": bool(is_active),
                 "passwordReset": password_reset,
+                "mustChangePassword": bool(must_change),
+                "unlocked": unlocked,
             },
         )
         updated = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        lockouts = get_user_lockout_map(db)
 
-    return jsonify({"ok": True, "user": serialize_user(updated)})
+    return jsonify({"ok": True, "user": serialize_user(updated, lockouts.get(updated["username"].lower()))})
+
+
+@users_bp.route("/api/users/<int:user_id>/reset-link", methods=["POST"])
+@require_super_admin
+def issue_recovery_link(user_id: int):
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+
+    send_email_flag = bool(body.get("sendEmail", True))
+    ttl_minutes = int(current_app.config.get("PASSWORD_RESET_TTL_MINUTES", 60))
+
+    db = get_db()
+    with write_transaction(db):
+        existing = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": f"User #{user_id} not found"}), 404
+        if not existing["is_active"]:
+            return jsonify({"error": "Reactivate this account before sending a recovery link."}), 400
+
+        target_email = existing["email"] if "email" in existing.keys() else ""
+        if "email" in body:
+            parsed_email = normalize_email(body.get("email"))
+            if parsed_email is None:
+                return jsonify({"error": "Invalid email address format"}), 400
+            target_email = parsed_email
+            db.execute("UPDATE users SET email = ? WHERE id = ?", (target_email, user_id))
+
+        unlock_res = unlock_user_account(db, existing["username"], in_transaction=True)
+        db.execute(
+            "UPDATE users SET must_change_password = 1, session_version = session_version + 1 WHERE id = ?",
+            (user_id,),
+        )
+        raw_token, expires_at = create_password_reset_token(
+            db,
+            user_id=user_id,
+            created_by_user_id=g.current_user["id"],
+            ttl_minutes=ttl_minutes,
+            in_transaction=True,
+        )
+        updated = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+    base_url = str(current_app.config.get("APP_BASE_URL") or "").strip().rstrip("/")
+    if not base_url:
+        base_url = request.url_root.rstrip("/")
+    reset_url = f"{base_url}/?reset={raw_token}"
+
+    smtp_ready = is_smtp_configured(current_app.config)
+    email_sent = False
+    email_error = None
+    if send_email_flag and target_email and smtp_ready:
+        try:
+            send_recovery_email(
+                current_app.config,
+                to_email=target_email,
+                display_name=updated["display_name"],
+                username=updated["username"],
+                reset_url=reset_url,
+                expires_minutes=ttl_minutes,
+            )
+            email_sent = True
+        except EmailDeliveryError as exc:
+            email_error = str(exc)
+    elif send_email_flag and not target_email:
+        email_error = "No email address on file for this account."
+    elif send_email_flag and not smtp_ready:
+        email_error = "SMTP is not configured on the server (.env)."
+
+    with write_transaction(db):
+        log_audit(
+            db,
+            action="password_reset_link_created",
+            target_type="user",
+            target_id=str(user_id),
+            details={
+                "username": updated["username"],
+                "emailSent": email_sent,
+                "recipientEmail": target_email,
+                "unlocked": bool(unlock_res["clearedUserBucket"] or unlock_res["clearedIpBucket"]),
+                "expiresMinutes": ttl_minutes,
+            },
+        )
+        lockouts = get_user_lockout_map(db)
+
+    return jsonify(
+        {
+            "ok": True,
+            "resetUrl": reset_url,
+            "expiresAt": expires_at,
+            "expiresMinutes": ttl_minutes,
+            "emailSent": email_sent,
+            "emailError": email_error,
+            "recipientEmail": target_email,
+            "smtpConfigured": smtp_ready,
+            "user": serialize_user(updated, lockouts.get(updated["username"].lower())),
+        }
+    )
+
+
+@users_bp.route("/api/users/<int:user_id>/unlock", methods=["POST"])
+@require_super_admin
+def unlock_user(user_id: int):
+    db = get_db()
+    with write_transaction(db):
+        existing = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": f"User #{user_id} not found"}), 404
+
+        unlock_res = unlock_user_account(db, existing["username"], in_transaction=True)
+        log_audit(
+            db,
+            action="user_unlocked",
+            target_type="user",
+            target_id=str(user_id),
+            details={
+                "username": existing["username"],
+                "clearedUserBucket": unlock_res["clearedUserBucket"],
+                "clearedIpBucket": unlock_res["clearedIpBucket"],
+            },
+        )
+        lockouts = get_user_lockout_map(db)
+
+    return jsonify(
+        {
+            "ok": True,
+            "unlocked": True,
+            "user": serialize_user(existing, lockouts.get(existing["username"].lower())),
+        }
+    )

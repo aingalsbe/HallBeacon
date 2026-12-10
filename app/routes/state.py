@@ -115,6 +115,23 @@ def replace_schedule():
         if raw_date and not date_val:
             return jsonify({"error": f"Row #{idx}: invalid date {raw_date!r}"}), 400
 
+        raw_start_date = item.get("startDate")
+        start_date = normalize_date(raw_start_date) if raw_start_date else None
+        if raw_start_date and not start_date:
+            return jsonify({"error": f"Row #{idx}: invalid startDate {raw_start_date!r}"}), 400
+
+        raw_end_date = item.get("endDate")
+        if item.get("isContinuous") or (raw_end_date and str(raw_end_date).strip().lower() in ("continuous", "ongoing", "none", "n/a")):
+            end_date = None
+        else:
+            end_date = normalize_date(raw_end_date) if raw_end_date else None
+            if raw_end_date and not end_date:
+                return jsonify({"error": f"Row #{idx}: invalid endDate {raw_end_date!r}"}), 400
+
+        archived = 1 if item.get("archived") else 0
+        if not archived and start_date and end_date and end_date < start_date:
+            return jsonify({"error": f"Row #{idx}: endDate ({end_date}) cannot be earlier than startDate ({start_date})"}), 400
+
         raw_age = item.get("ageGroupId") or item.get("ageGroup")
         if raw_age:
             age_id = resolve_age_group_id(db, str(raw_age)) or fallback_age_id
@@ -133,6 +150,9 @@ def replace_schedule():
                 "age_group_id": age_id,
                 "day": day,
                 "date": date_val,
+                "start_date": start_date,
+                "end_date": end_date,
+                "archived": archived,
                 "start_time": start,
                 "end_time": end,
                 "title": title,
@@ -146,10 +166,11 @@ def replace_schedule():
     with write_transaction(db):
         existing_rooms = {}
         if preserve_overrides:
-            for row in db.execute("SELECT id, note, override_age_group_id FROM rooms").fetchall():
+            for row in db.execute("SELECT id, note, override_age_group_id, force_unoccupied FROM rooms").fetchall():
                 existing_rooms[row["id"]] = {
                     "note": row["note"],
                     "override_age_group_id": row["override_age_group_id"],
+                    "force_unoccupied": row["force_unoccupied"],
                 }
 
         db.execute("DELETE FROM classes")
@@ -159,26 +180,31 @@ def replace_schedule():
             prev = existing_rooms.get(rid, {})
             note = prev.get("note") if (preserve_overrides and prev.get("note") and not rdata["note"]) else rdata["note"]
             override_ag = prev.get("override_age_group_id") if preserve_overrides else None
+            force_unocc = 1 if (preserve_overrides and prev.get("force_unoccupied")) else 0
             db.execute(
                 """
-                INSERT INTO rooms (id, name, note, default_age_group_id, override_age_group_id, version, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
+                INSERT INTO rooms
+                    (id, name, note, default_age_group_id, override_age_group_id, force_unoccupied, version, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
                 """,
-                (rid, rdata["name"], note, rdata["default_age_group_id"], override_ag, now),
+                (rid, rdata["name"], note, rdata["default_age_group_id"], override_ag, force_unocc, now),
             )
 
         for c in validated_classes:
             db.execute(
                 """
                 INSERT INTO classes
-                    (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', 1, ?)
+                    (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'upload', 1, ?)
                 """,
                 (
                     c["age_group_id"],
                     c["room_id"],
                     c["day"],
                     c["date"],
+                    c["start_date"],
+                    c["end_date"],
+                    c["archived"],
                     c["start_time"],
                     c["end_time"],
                     c["title"],

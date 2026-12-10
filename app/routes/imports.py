@@ -143,7 +143,7 @@ def import_rollback(snapshot_id: int):
 @require_admin
 def download_template():
     db = get_db()
-    content = build_template_xlsx(db)
+    content = build_template_xlsx(db, church_tz=current_app.config["CHURCH_TIMEZONE"])
     return send_file(
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -156,7 +156,7 @@ def download_template():
 @require_admin
 def export_schedule():
     db = get_db()
-    content = build_export_xlsx(db)
+    content = build_export_xlsx(db, church_tz=current_app.config["CHURCH_TIMEZONE"])
     return send_file(
         BytesIO(content),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

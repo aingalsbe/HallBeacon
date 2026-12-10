@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 7
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -213,6 +213,129 @@ CREATE INDEX IF NOT EXISTS idx_staged_imports_expires ON staged_imports(expires_
 """
 
 
+def _ensure_column(conn: sqlite3.Connection, table_name: str, column_name: str, column_def: str):
+    existing_cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+    if column_name not in existing_cols:
+        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_def}")
+
+
+def _apply_migration_v3(conn: sqlite3.Connection):
+    _ensure_column(conn, "classes", "start_date", "TEXT")
+    _ensure_column(conn, "classes", "end_date", "TEXT")
+    _ensure_column(conn, "classes", "archived", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "auth_rate_limits", "last_ip", "TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_classes_active_dates ON classes(archived, start_date, end_date)")
+
+
+def _apply_migration_v4(conn: sqlite3.Connection):
+    _ensure_column(conn, "users", "email", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "users", "session_version", "INTEGER NOT NULL DEFAULT 1")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON password_reset_tokens(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reset_tokens_expires ON password_reset_tokens(expires_at)")
+
+
+def _apply_migration_v5(conn: sqlite3.Connection):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS themes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            custom_badge TEXT NOT NULL DEFAULT '',
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            archived INTEGER NOT NULL DEFAULT 0,
+            apply_all_rooms INTEGER NOT NULL DEFAULT 0,
+            override_age_banner INTEGER NOT NULL DEFAULT 1,
+            banner_bg TEXT NOT NULL DEFAULT '#4338ca',
+            banner_text TEXT NOT NULL DEFAULT '#ffffff',
+            accent_color TEXT NOT NULL DEFAULT '#6366f1',
+            page_bg TEXT NOT NULL DEFAULT '#0f172a',
+            card_surface TEXT NOT NULL DEFAULT 'dark',
+            card_bg TEXT NOT NULL DEFAULT '#1e293b',
+            card_opacity REAL NOT NULL DEFAULT 0.84,
+            card_text TEXT NOT NULL DEFAULT '#ffffff',
+            card_muted_text TEXT NOT NULL DEFAULT '#cbd5e1',
+            font_heading TEXT NOT NULL DEFAULT 'modern',
+            font_body TEXT NOT NULL DEFAULT 'clean',
+            bg_image_filename TEXT,
+            bg_overlay_color TEXT NOT NULL DEFAULT '#0f172a',
+            bg_overlay_opacity REAL NOT NULL DEFAULT 0.45,
+            extracted_palette_json TEXT NOT NULL DEFAULT '[]',
+            version INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS theme_rooms (
+            theme_id INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+            room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+            PRIMARY KEY (theme_id, room_id)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_themes_active_dates ON themes(archived, start_date, end_date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_rooms_room ON theme_rooms(room_id)")
+
+
+def _apply_migration_v6(conn: sqlite3.Connection):
+    _ensure_column(conn, "themes", "replace_church_logo", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS theme_assets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            theme_id INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+            slot TEXT NOT NULL DEFAULT 'background',
+            label TEXT NOT NULL DEFAULT 'Background',
+            filename TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_assets_theme ON theme_assets(theme_id, sort_order)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_assets_filename ON theme_assets(filename)")
+
+    # Migrate any existing single bg_image_filename into theme_assets
+    now = utc_now_iso()
+    rows = conn.execute(
+        """
+        SELECT id, bg_image_filename FROM themes
+        WHERE bg_image_filename IS NOT NULL AND TRIM(bg_image_filename) != ''
+        """
+    ).fetchall()
+    for row in rows:
+        exists = conn.execute(
+            "SELECT 1 FROM theme_assets WHERE theme_id = ? AND filename = ? LIMIT 1",
+            (row["id"], row["bg_image_filename"]),
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                """
+                INSERT INTO theme_assets (theme_id, slot, label, filename, sort_order, created_at)
+                VALUES (?, 'background', 'Background', ?, 0, ?)
+                """,
+                (row["id"], row["bg_image_filename"], now),
+            )
+
+
+def _apply_migration_v7(conn: sqlite3.Connection):
+    _ensure_column(conn, "rooms", "force_unoccupied", "INTEGER NOT NULL DEFAULT 0")
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -348,14 +471,17 @@ def _seed_from_payload(conn: sqlite3.Connection, payload: dict, source: str = "u
         conn.execute(
             """
             INSERT INTO classes
-                (age_group_id, room_id, day, date, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                (age_group_id, room_id, day, date, start_date, end_date, archived, start_time, end_time, title, topic, leader, cancelled, source, version, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 age_id,
                 rid,
                 str(item.get("day") or "Sunday").strip(),
                 item.get("date") or None,
+                item.get("startDate") or item.get("start_date") or None,
+                item.get("endDate") or item.get("end_date") or None,
+                1 if item.get("archived") else 0,
                 str(item.get("start") or "09:00").strip(),
                 str(item.get("end") or "10:00").strip(),
                 str(item.get("title") or "Scheduled Class").strip(),
@@ -386,6 +512,26 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                     sql = stmt.strip()
                     if sql:
                         conn.execute(sql)
+                conn.execute("PRAGMA user_version = 2;")
+                version = 2
+            if version < 3:
+                _apply_migration_v3(conn)
+                conn.execute("PRAGMA user_version = 3;")
+                version = 3
+            if version < 4:
+                _apply_migration_v4(conn)
+                conn.execute("PRAGMA user_version = 4;")
+                version = 4
+            if version < 5:
+                _apply_migration_v5(conn)
+                conn.execute("PRAGMA user_version = 5;")
+                version = 5
+            if version < 6:
+                _apply_migration_v6(conn)
+                conn.execute("PRAGMA user_version = 6;")
+                version = 6
+            if version < 7:
+                _apply_migration_v7(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()
