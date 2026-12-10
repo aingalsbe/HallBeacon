@@ -113,24 +113,41 @@
         <div id="displayBgOverlay" class="hidden absolute inset-0 pointer-events-none transition-colors duration-300"></div>
         <img id="themeCornerGraphic" src="" alt="" class="hidden absolute bottom-3 right-4 z-10 pointer-events-none select-none object-contain opacity-45 max-h-24 max-w-[28%]" />
         <div id="currentClassCard" class="relative z-10 rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <div id="currentClassHeading" class="text-xs font-semibold uppercase tracking-widest text-slate-400">Current Class</div>
-            <div class="flex items-center gap-2">
-              <span id="upNextCountdown" class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"></span>
-              <span id="cancelledPill" class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/40">Cancelled</span>
+          <div id="currentClassContent">
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <div id="currentClassHeading" class="text-xs font-semibold uppercase tracking-widest text-slate-400">Current Class</div>
+              <div class="flex items-center gap-2">
+                <span id="upNextCountdown" class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"></span>
+                <span id="cancelledPill" class="hidden px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/40">Cancelled</span>
+              </div>
+            </div>
+            <h2 id="currentClass" class="text-2xl sm:text-4xl font-bold text-white mb-3">—</h2>
+            <div id="currentMetaRow" class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm sm:text-base text-slate-300">
+              <div class="flex items-center gap-2"><span id="currentTimeLabel" class="text-slate-400">Time:</span><span id="currentWindow" class="font-semibold text-white">—</span></div>
+              <div class="flex items-center gap-2"><span id="currentLeaderLabel" class="text-slate-400">Leader:</span><span id="currentLeader" class="font-semibold text-white">—</span></div>
+            </div>
+            <div id="classProgressWrap" class="hidden mt-5 space-y-1.5">
+              <div id="classProgressTrack" class="w-full h-3 rounded-full bg-slate-700/80 overflow-hidden">
+                <div id="classProgressBar" class="h-full rounded-full transition-all duration-500" style="width:0%;background-color:#4338ca"></div>
+              </div>
+              <div class="flex items-center justify-end">
+                <span id="classProgressText" class="text-xs sm:text-sm font-semibold text-slate-400 tabular-nums"></span>
+              </div>
             </div>
           </div>
-          <h2 id="currentClass" class="text-2xl sm:text-4xl font-bold text-white mb-3">—</h2>
-          <div id="currentMetaRow" class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm sm:text-base text-slate-300">
-            <div class="flex items-center gap-2"><span id="currentTimeLabel" class="text-slate-400">Time:</span><span id="currentWindow" class="font-semibold text-white">—</span></div>
-            <div class="flex items-center gap-2"><span id="currentLeaderLabel" class="text-slate-400">Leader:</span><span id="currentLeader" class="font-semibold text-white">—</span></div>
-          </div>
-          <div id="classProgressWrap" class="hidden mt-5 space-y-1.5">
-            <div id="classProgressTrack" class="w-full h-3 rounded-full bg-slate-700/80 overflow-hidden">
-              <div id="classProgressBar" class="h-full rounded-full transition-all duration-500" style="width:0%;background-color:#4338ca"></div>
+
+          <div id="unoccupiedStateBox" class="hidden flex flex-col items-center justify-center text-center py-4 sm:py-6 gap-3">
+            <div id="unoccupiedIconWrap" class="inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-white/15 bg-white/10 text-slate-200">
+              <svg id="unoccupiedIconSvg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="w-9 h-9 sm:w-11 sm:h-11" aria-hidden="true">
+                <path d="M9 41h30" />
+                <path d="M14 41V10a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v31" />
+                <path d="M19 41V12l11-3v32" />
+                <circle cx="26.5" cy="25" r="1.5" fill="currentColor" stroke="none" />
+              </svg>
             </div>
-            <div class="flex items-center justify-end">
-              <span id="classProgressText" class="text-xs sm:text-sm font-semibold text-slate-400 tabular-nums"></span>
+            <div class="space-y-1">
+              <h2 id="unoccupiedTitle" class="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">Unoccupied</h2>
+              <p id="unoccupiedSubtitle" class="text-sm sm:text-base font-medium text-slate-400">No class in session right now</p>
             </div>
           </div>
         </div>
@@ -416,35 +433,33 @@
 
       <!-- SUB-TAB 1: ROOMS -->
       <div id="adminSubRooms" class="space-y-6">
-        <div class="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+        <!-- SETUP PANEL: ADD NEW ROOM -->
+        <div class="rounded-2xl bg-indigo-950/25 border border-indigo-500/35 border-l-4 border-l-indigo-500 p-5 space-y-4 shadow-lg">
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="text-base font-semibold text-white">Add Room</h3>
-              <p class="text-xs text-slate-400">Rooms live independently and can start with 0 scheduled classes.</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <input id="adminSearch" type="search" placeholder="Filter rooms (e.g. WC 101)..." class="w-48 sm:w-56 bg-slate-800 text-slate-100 text-sm rounded-xl px-3 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              <button id="clearNoticesBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition">
-                Clear All Door Notices
-              </button>
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/35">Setup · Add New</span>
+                <h3 class="text-base font-bold text-white">Add Room</h3>
+              </div>
+              <p class="text-xs text-slate-400">Create a new classroom display entry. Rooms live independently and can start with 0 scheduled classes.</p>
             </div>
           </div>
           <form id="createRoomForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Room ID</span>
-              <input id="newRoomId" type="text" placeholder="e.g. WC 101" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Room ID</span>
+              <input id="newRoomId" type="text" placeholder="e.g. WC 101" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Display Name</span>
-              <input id="newRoomName" type="text" placeholder="e.g. WC 101 (Cafe)" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Display Name</span>
+              <input id="newRoomName" type="text" placeholder="e.g. WC 101 (Cafe)" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Default Empty-Room Age Group</span>
-              <select id="newRoomDefaultAge" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+              <span class="block mb-1 text-slate-300">Default Empty-Room Age Group</span>
+              <select id="newRoomDefaultAge" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Door Notice (Optional)</span>
-              <input id="newRoomNote" type="text" placeholder="Optional notice" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Door Notice (Optional)</span>
+              <input id="newRoomNote" type="text" placeholder="Optional notice" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
               + Add Room
@@ -452,36 +467,82 @@
           </form>
         </div>
 
-        <div id="adminRoomsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        <!-- EXISTING / CONFIGURED ROOMS SECTION -->
+        <div class="border-t border-slate-800/80 pt-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700">Existing</span>
+              <h3 class="text-base font-bold text-white">Configured Rooms</h3>
+              <span id="configuredRoomsCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">0 rooms</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="adminSearch" type="search" placeholder="Filter rooms (e.g. WC 101)..." class="w-48 sm:w-56 bg-slate-900 text-slate-100 text-sm rounded-xl px-3 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button id="clearNoticesBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition">
+                Clear All Door Notices
+              </button>
+            </div>
+          </div>
+
+          <!-- ROOM OCCUPANCY BULK CONTROLS -->
+          <div class="rounded-2xl bg-slate-900 border border-slate-700/80 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Room Occupancy</span>
+              <span id="unoccupiedCountBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">0 Unoccupied</span>
+              <button id="selectAllRoomsCheckBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Select All Visible</button>
+              <button id="clearSelectedRoomsBtn" type="button" class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Clear Selection</button>
+              <span id="selectedRoomsCountText" class="text-xs text-slate-400"></span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="markSelectedUnoccupiedBtn" type="button" disabled class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 disabled:cursor-not-allowed text-amber-200 border border-amber-500/40 transition">
+                Set Selected Unoccupied
+              </button>
+              <button id="resumeSelectedRoomsBtn" type="button" disabled class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-40 disabled:cursor-not-allowed text-emerald-300 border border-emerald-500/40 transition">
+                Resume Selected
+              </button>
+              <button id="markAllUnoccupiedBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-amber-600/30 text-slate-200 hover:text-amber-200 border border-slate-700 transition">
+                Set All Unoccupied
+              </button>
+              <button id="resumeAllRoomsBtn" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-emerald-600/30 text-slate-200 hover:text-emerald-200 border border-slate-700 transition">
+                Resume All
+              </button>
+            </div>
+          </div>
+
+          <div id="adminRoomsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </div>
       </div>
 
       <!-- SUB-TAB 2: CLASSES -->
       <div id="adminSubClasses" class="hidden space-y-6">
-        <div class="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
-          <div>
-            <h3 class="text-base font-semibold text-white">Add Class</h3>
-            <p class="text-xs text-slate-400">Every class requires an Age Group and can be assigned to a Room now or left Unassigned.</p>
+        <!-- SETUP PANEL: ADD NEW CLASS -->
+        <div class="rounded-2xl bg-indigo-950/25 border border-indigo-500/35 border-l-4 border-l-indigo-500 p-5 space-y-4 shadow-lg">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/35">Setup · Add New</span>
+              <h3 class="text-base font-bold text-white">Add Class</h3>
+            </div>
+            <p class="text-xs text-slate-400">Schedule a new class entry. Every class requires an Age Group and can be assigned to a Room now or left Unassigned.</p>
           </div>
           <form id="createClassForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Class Title *</span>
-              <input id="newClassTitle" type="text" placeholder="e.g. Empty Nesters 5" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Class Title *</span>
+              <input id="newClassTitle" type="text" placeholder="e.g. Empty Nesters 5" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Age Group *</span>
-              <select id="newClassAgeGroup" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+              <span class="block mb-1 text-slate-300">Age Group *</span>
+              <select id="newClassAgeGroup" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Assigned Room</span>
-              <select id="newClassRoom" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+              <span class="block mb-1 text-slate-300">Assigned Room</span>
+              <select id="newClassRoom" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Leader(s)</span>
-              <input id="newClassLeader" type="text" placeholder="e.g. Greg Guthrie &amp; Arlan Suderman" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Leader(s)</span>
+              <input id="newClassLeader" type="text" placeholder="e.g. Greg Guthrie &amp; Arlan Suderman" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Day *</span>
-              <select id="newClassDay" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <span class="block mb-1 text-slate-300">Day *</span>
+              <select id="newClassDay" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="Sunday">Sunday</option>
                 <option value="Monday">Monday</option>
                 <option value="Tuesday">Tuesday</option>
@@ -492,20 +553,20 @@
               </select>
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Start Time *</span>
-              <input id="newClassStart" type="time" value="09:30" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Start Time *</span>
+              <input id="newClassStart" type="time" value="09:30" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">End Time *</span>
-              <input id="newClassEnd" type="time" value="10:45" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">End Time *</span>
+              <input id="newClassEnd" type="time" value="10:45" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Start Date</span>
-              <input id="newClassStartDate" type="date" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <span class="block mb-1 text-slate-300">Start Date</span>
+              <input id="newClassStartDate" type="date" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </label>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Stop / End Date</span>
-              <input id="newClassEndDate" type="date" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40" />
+              <span class="block mb-1 text-slate-300">Stop / End Date</span>
+              <input id="newClassEndDate" type="date" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40" />
             </label>
             <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pb-2">
               <input id="newClassContinuous" type="checkbox" class="accent-indigo-500" />
@@ -517,47 +578,84 @@
           </form>
         </div>
 
-        <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="text-base font-semibold text-white">Scheduled Classes — Edit, Dates, Archive &amp; Swap</h3>
-              <p class="text-xs text-slate-400">Classes outside Start/End dates are hidden on kiosks; classes past their End Date move automatically to Archived.</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2.5">
-              <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-                <button id="classViewActiveBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition">Active (0)</button>
-                <button id="classViewArchivedBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition">Archived (0)</button>
+        <!-- EXISTING / SCHEDULED CLASSES SECTION -->
+        <div class="border-t border-slate-800/80 pt-5 space-y-4">
+          <div class="rounded-2xl bg-slate-900 border border-slate-700/80 overflow-hidden shadow-md">
+            <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700">Existing</span>
+                  <h3 class="text-base font-bold text-white">Scheduled Classes — Edit, Dates, Archive &amp; Swap</h3>
+                </div>
+                <p class="text-xs text-slate-400">Classes outside Start/End dates are hidden on kiosks; classes past their End Date move automatically to Archived.</p>
               </div>
-              <select id="adminRoomFilter" class="bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
-              <select id="adminAgeFilter" class="bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+                  <button id="classViewActiveBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition">Active (0)</button>
+                  <button id="classViewArchivedBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition">Archived (0)</button>
+                </div>
+                <select id="adminRoomFilter" class="bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+                <select id="adminAgeFilter" class="bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+              </div>
             </div>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm">
-              <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
-                <tr>
-                  <th class="px-3 py-3">Room</th>
-                  <th class="px-3 py-3">Age Group</th>
-                  <th class="px-3 py-3">Day &amp; Time</th>
-                  <th class="px-3 py-3">Start / End Dates</th>
-                  <th class="px-3 py-3">Class Title</th>
-                  <th class="px-3 py-3">Leader</th>
-                  <th class="px-3 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="adminClassesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th class="px-3 py-3">Room</th>
+                    <th class="px-3 py-3">Age Group</th>
+                    <th class="px-3 py-3">Day &amp; Time</th>
+                    <th class="px-3 py-3">Start / End Dates</th>
+                    <th class="px-3 py-3">Class Title</th>
+                    <th class="px-3 py-3">Leader</th>
+                    <th class="px-3 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="adminClassesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
 
       <!-- SUB-TAB 2B: ROOM THEMES -->
       <div id="adminSubThemes" class="hidden space-y-6">
+        <!-- ACTIVE & SCHEDULED THEMES (TOP) -->
+        <div class="rounded-2xl bg-slate-900 border border-slate-700/80 overflow-hidden shadow-md">
+          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-white">Active &amp; Scheduled Themes</h3>
+                <span id="activeThemesCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">0</span>
+              </div>
+              <p class="text-xs text-slate-400">Active &amp; upcoming themes apply automatically to their assigned rooms by date.</p>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
+                <tr>
+                  <th class="px-4 py-3">Theme</th>
+                  <th class="px-4 py-3">Rooms</th>
+                  <th class="px-4 py-3">Dates &amp; Status</th>
+                  <th class="px-4 py-3">Colors &amp; Fonts</th>
+                  <th class="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminActiveThemesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- THEME BUILDER & LIVE PREVIEW (MIDDLE) -->
         <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          <form id="themeBuilderForm" class="lg:col-span-3 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
+          <form id="themeBuilderForm" class="lg:col-span-3 rounded-2xl bg-indigo-950/20 border border-indigo-500/35 border-l-4 border-l-indigo-500 p-6 space-y-5 shadow-lg">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 id="themeFormHeading" class="text-base font-bold text-white">Create Room Theme</h3>
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/35">Theme Builder</span>
+                  <h3 id="themeFormHeading" class="text-base font-bold text-white">Create Room Theme</h3>
+                </div>
                 <p class="text-xs text-slate-400">Apply a temporary look (VBS, Christmas, Easter, Camp) to selected rooms for a date range.</p>
               </div>
               <div class="flex items-center gap-2">
@@ -819,16 +917,15 @@
           </div>
         </div>
 
-        <!-- CONFIGURED THEMES LIST -->
+        <!-- ARCHIVED THEMES (BOTTOM) -->
         <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
           <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="text-base font-semibold text-white">Room Themes</h3>
-              <p class="text-xs text-slate-400">Active &amp; scheduled themes apply automatically by date. Restore any archived theme to reuse it next year.</p>
-            </div>
-            <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-              <button id="themeViewActiveBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition">Active (0)</button>
-              <button id="themeViewArchivedBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition">Archived (0)</button>
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-semibold text-white">Archived Themes</h3>
+                <span id="archivedThemesCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30">0</span>
+              </div>
+              <p class="text-xs text-slate-400">Past or manually archived themes. Restore or clone any archived theme to reuse it next year.</p>
             </div>
           </div>
           <div class="overflow-x-auto">
@@ -842,7 +939,7 @@
                   <th class="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody id="adminThemesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+              <tbody id="adminArchivedThemesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
             </table>
           </div>
         </div>
@@ -993,160 +1090,194 @@
           </label>
         </div>
 
-        <!-- OVERNIGHT SCREEN MODE & ADMIN OVERRIDE -->
-        <div id="overnightSettingsCard" class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
-          <div class="flex flex-wrap items-start justify-between gap-3">
+        <!-- OVERNIGHT SCREEN MODE & ADMIN OVERRIDE (COLLAPSIBLE, DEFAULT COLLAPSED) -->
+        <div id="overnightSettingsCard" class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div data-collapse-header="overnightCardBody" class="px-6 py-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-800/40 transition select-none">
             <div>
               <h3 class="text-base font-semibold text-white">Overnight Screen Mode &amp; Admin Override</h3>
               <p class="text-xs text-slate-400">Automatically sets every wall iPad / kiosk screen (<code class="text-indigo-300">?kiosk=1</code>) to solid black during configured overnight hours by day of week.</p>
             </div>
-            <span id="overnightLiveStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700">Schedule Off</span>
-          </div>
-
-          <!-- IMMEDIATE OVERRIDE CONTROLS -->
-          <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="text-xs font-semibold text-slate-200">Admin Immediate Override</div>
-              <div id="overnightOverrideInfo" class="text-xs text-slate-400">Following weekly schedule.</div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <label class="inline-flex items-center gap-1.5 text-xs text-slate-400">
-                <span>Duration</span>
-                <select id="overnightOverrideDuration" class="bg-slate-800 text-slate-100 text-xs rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                  <option value="120">2 hours</option>
-                  <option value="240" selected>4 hours</option>
-                  <option value="480">8 hours</option>
-                  <option value="">Until cleared</option>
-                </select>
-              </label>
-              <button id="overnightForceAwakeBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition">
-                Wake All Screens Now
-              </button>
-              <button id="overnightForceBlankBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition">
-                Blank All Screens Now
-              </button>
-              <button id="overnightResumeBtn" type="button" class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
-                Resume Schedule
+            <div class="flex items-center gap-2.5">
+              <span id="overnightLiveStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700">Schedule Off</span>
+              <button type="button" data-collapse-toggle="overnightCardBody" aria-expanded="false" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                <span data-collapse-label>Expand</span>
+                <svg data-collapse-chevron viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 transition-transform duration-200" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+                </svg>
               </button>
             </div>
           </div>
 
-          <!-- WEEKLY OVERNIGHT SCHEDULE -->
-          <form id="overnightScheduleForm" class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <label class="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-200 cursor-pointer">
-                <input id="overnightEnabledCheck" type="checkbox" class="accent-indigo-500" />
-                <span>Enable Overnight Blackout Schedule</span>
-              </label>
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <button id="overnightCopySunBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Copy Sunday to All Days</button>
-                <button id="overnightCopyWeeknightsBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Copy Mon to Mon–Thu</button>
+          <div id="overnightCardBody" class="hidden px-6 pb-6 pt-5 border-t border-slate-800 space-y-5">
+            <!-- IMMEDIATE OVERRIDE CONTROLS -->
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs font-semibold text-slate-200">Admin Immediate Override</div>
+                <div id="overnightOverrideInfo" class="text-xs text-slate-400">Following weekly schedule.</div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                  <span>Duration</span>
+                  <select id="overnightOverrideDuration" class="bg-slate-800 text-slate-100 text-xs rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="120">2 hours</option>
+                    <option value="240" selected>4 hours</option>
+                    <option value="480">8 hours</option>
+                    <option value="">Until cleared</option>
+                  </select>
+                </label>
+                <button id="overnightForceAwakeBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition">
+                  Wake All Screens Now
+                </button>
+                <button id="overnightForceBlankBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition">
+                  Blank All Screens Now
+                </button>
+                <button id="overnightResumeBtn" type="button" class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                  Resume Schedule
+                </button>
               </div>
             </div>
 
-            <div class="overflow-x-auto rounded-xl border border-slate-800">
-              <table class="w-full text-left text-xs sm:text-sm">
-                <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
-                  <tr>
-                    <th class="px-3 py-2.5">Day of Week</th>
-                    <th class="px-3 py-2.5">Blank At (Start)</th>
-                    <th class="px-3 py-2.5">Wake At (End)</th>
-                    <th class="px-3 py-2.5">Active Window</th>
-                  </tr>
-                </thead>
-                <tbody id="overnightDaysBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
-              </table>
-            </div>
+            <!-- WEEKLY OVERNIGHT SCHEDULE -->
+            <form id="overnightScheduleForm" class="space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <label class="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-200 cursor-pointer">
+                  <input id="overnightEnabledCheck" type="checkbox" class="accent-indigo-500" />
+                  <span>Enable Overnight Blackout Schedule</span>
+                </label>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <button id="overnightCopySunBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Copy Sunday to All Days</button>
+                  <button id="overnightCopyWeeknightsBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Copy Mon to Mon–Thu</button>
+                </div>
+              </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <p class="text-[11px] text-slate-400">
-                Example: Friday 9:00 PM → 9:00 AM keeps screens black Friday night until Saturday morning at 9:00 AM.
-              </p>
-              <button id="saveOvernightBtn" type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
-                Save Overnight Schedule
-              </button>
-            </div>
-          </form>
+              <div class="overflow-x-auto rounded-xl border border-slate-800">
+                <table class="w-full text-left text-xs sm:text-sm">
+                  <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
+                    <tr>
+                      <th class="px-3 py-2.5">Day of Week</th>
+                      <th class="px-3 py-2.5">Blank At (Start)</th>
+                      <th class="px-3 py-2.5">Wake At (End)</th>
+                      <th class="px-3 py-2.5">Active Window</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overnightDaysBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+                </table>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <p class="text-[11px] text-slate-400">
+                  Example: Friday 9:00 PM → 9:00 AM keeps screens black Friday night until Saturday morning at 9:00 AM.
+                </p>
+                <button id="saveOvernightBtn" type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                  Save Overnight Schedule
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
 
-        <!-- STAFF ADMIN ACCOUNTS (Super Admin Only) -->
+        <!-- STAFF ADMIN ACCOUNTS (Super Admin Only, COLLAPSIBLE, DEFAULT COLLAPSED) -->
         <div id="adminUsersSection" class="hidden rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="text-base font-semibold text-white">Staff Admin Accounts</h3>
+          <div data-collapse-header="adminUsersBodyWrap" class="px-6 py-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-800/40 transition select-none">
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-semibold text-white">Staff Admin Accounts</h3>
+                <span id="adminUsersCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">0</span>
+              </div>
               <p class="text-xs text-slate-400">Super-Admin only. Create named accounts, unlock locked users, and send single-use expiring recovery links.</p>
             </div>
-            <span id="smtpStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700"></span>
+            <div class="flex items-center gap-2.5">
+              <span id="smtpStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700"></span>
+              <button type="button" data-collapse-toggle="adminUsersBodyWrap" aria-expanded="false" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                <span data-collapse-label>Expand</span>
+                <svg data-collapse-chevron viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 transition-transform duration-200" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+                </svg>
+              </button>
+            </div>
           </div>
-          <form id="createUserForm" autocomplete="off" class="p-6 border-b border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
-            <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Username</span>
-              <input id="newUsername" name="staff_create_username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="e.g. justin" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </label>
-            <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Display Name</span>
-              <input id="newDisplayName" name="staff_create_display" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" placeholder="e.g. Justin Pedigo" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </label>
-            <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Email (for recovery links)</span>
-              <input id="newUserEmail" name="staff_create_email" type="email" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="e.g. justin@church.org" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </label>
-            <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Temporary Password (10+ chars)</span>
-              <div class="flex items-center gap-1.5">
-                <input id="newUserPassword" name="staff_create_temp_pwd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="Temp password" required class="w-full min-w-0 font-mono bg-slate-800 text-slate-100 text-xs rounded-lg px-2.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                <button id="genNewUserPwdBtn" type="button" title="Generate strong temporary password" class="px-2 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 shrink-0 transition">Gen</button>
+          <div id="adminUsersBodyWrap" class="hidden border-t border-slate-800">
+            <form id="createUserForm" autocomplete="off" class="p-6 border-b border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1">Username</span>
+                <input id="newUsername" name="staff_create_username" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="e.g. justin" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1">Display Name</span>
+                <input id="newDisplayName" name="staff_create_display" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" placeholder="e.g. Justin Pedigo" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1">Email (for recovery links)</span>
+                <input id="newUserEmail" name="staff_create_email" type="email" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="e.g. justin@church.org" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1">Temporary Password (10+ chars)</span>
+                <div class="flex items-center gap-1.5">
+                  <input id="newUserPassword" name="staff_create_temp_pwd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-no-autofill="1" readonly placeholder="Temp password" required class="w-full min-w-0 font-mono bg-slate-800 text-slate-100 text-xs rounded-lg px-2.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  <button id="genNewUserPwdBtn" type="button" title="Generate strong temporary password" class="px-2 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 shrink-0 transition">Gen</button>
+                </div>
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1">Role</span>
+                <select id="newUserRole" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="admin">Admin</option>
+                  <option value="super_admin">Super Admin</option>
+                </select>
+              </label>
+              <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                Add Staff Account
+              </button>
+            </form>
+            <div id="newUserHandoffBox" class="hidden px-6 py-4 bg-emerald-950/30 border-b border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
+              <div class="space-y-0.5 text-xs">
+                <div class="font-semibold text-emerald-300">Account Created — Share Temporary Credentials</div>
+                <div id="newUserHandoffText" class="text-slate-200 font-mono"></div>
               </div>
-            </label>
-            <label class="block text-xs text-slate-400">
-              <span class="block mb-1">Role</span>
-              <select id="newUserRole" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                <option value="admin">Admin</option>
-                <option value="super_admin">Super Admin</option>
-              </select>
-            </label>
-            <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
-              Add Staff Account
-            </button>
-          </form>
-          <div id="newUserHandoffBox" class="hidden px-6 py-4 bg-emerald-950/30 border-b border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
-            <div class="space-y-0.5 text-xs">
-              <div class="font-semibold text-emerald-300">Account Created — Share Temporary Credentials</div>
-              <div id="newUserHandoffText" class="text-slate-200 font-mono"></div>
+              <div class="flex items-center gap-2">
+                <button id="copyNewUserHandoffBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">Copy Message</button>
+                <button id="dismissNewUserHandoffBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Dismiss</button>
+              </div>
             </div>
-            <div class="flex items-center gap-2">
-              <button id="copyNewUserHandoffBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">Copy Message</button>
-              <button id="dismissNewUserHandoffBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Dismiss</button>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th class="px-4 py-3">User</th>
+                    <th class="px-4 py-3">Role</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3">Last Login</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="adminUsersBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+              </table>
             </div>
-          </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm">
-              <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
-                <tr>
-                  <th class="px-4 py-3">User</th>
-                  <th class="px-4 py-3">Role</th>
-                  <th class="px-4 py-3">Status</th>
-                  <th class="px-4 py-3">Last Login</th>
-                  <th class="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="adminUsersBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
-            </table>
           </div>
         </div>
 
-        <!-- RECENT ACTIVITY / AUDIT LOG -->
+        <!-- RECENT ACTIVITY / AUDIT LOG (COLLAPSIBLE, DEFAULT COLLAPSED) -->
         <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="text-base font-semibold text-white">Recent Activity (Audit Log)</h3>
+          <div data-collapse-header="adminAuditBodyWrap" class="px-6 py-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-800/40 transition select-none">
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-semibold text-white">Recent Activity (Audit Log)</h3>
+                <span id="auditCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">0</span>
+              </div>
               <p class="text-xs text-slate-400">Tracks admin sign-ins, failed attempts, uploads, cancellations, age-group updates, and edits.</p>
             </div>
-            <button id="refreshAuditBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
-              Refresh
-            </button>
+            <div class="flex items-center gap-2">
+              <button id="refreshAuditBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                Refresh
+              </button>
+              <button type="button" data-collapse-toggle="adminAuditBodyWrap" aria-expanded="false" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+                <span data-collapse-label>Expand</span>
+                <svg data-collapse-chevron viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 transition-transform duration-200" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+                </svg>
+              </button>
+            </div>
           </div>
-          <div class="overflow-x-auto">
+          <div id="adminAuditBodyWrap" class="hidden border-t border-slate-800 overflow-x-auto">
             <table class="w-full text-left text-xs sm:text-sm">
               <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
                 <tr>

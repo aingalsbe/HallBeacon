@@ -166,10 +166,11 @@ def replace_schedule():
     with write_transaction(db):
         existing_rooms = {}
         if preserve_overrides:
-            for row in db.execute("SELECT id, note, override_age_group_id FROM rooms").fetchall():
+            for row in db.execute("SELECT id, note, override_age_group_id, force_unoccupied FROM rooms").fetchall():
                 existing_rooms[row["id"]] = {
                     "note": row["note"],
                     "override_age_group_id": row["override_age_group_id"],
+                    "force_unoccupied": row["force_unoccupied"],
                 }
 
         db.execute("DELETE FROM classes")
@@ -179,12 +180,14 @@ def replace_schedule():
             prev = existing_rooms.get(rid, {})
             note = prev.get("note") if (preserve_overrides and prev.get("note") and not rdata["note"]) else rdata["note"]
             override_ag = prev.get("override_age_group_id") if preserve_overrides else None
+            force_unocc = 1 if (preserve_overrides and prev.get("force_unoccupied")) else 0
             db.execute(
                 """
-                INSERT INTO rooms (id, name, note, default_age_group_id, override_age_group_id, version, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
+                INSERT INTO rooms
+                    (id, name, note, default_age_group_id, override_age_group_id, force_unoccupied, version, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
                 """,
-                (rid, rdata["name"], note, rdata["default_age_group_id"], override_ag, now),
+                (rid, rdata["name"], note, rdata["default_age_group_id"], override_ag, force_unocc, now),
             )
 
         for c in validated_classes:

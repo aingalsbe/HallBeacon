@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -332,6 +332,10 @@ def _apply_migration_v6(conn: sqlite3.Connection):
             )
 
 
+def _apply_migration_v7(conn: sqlite3.Connection):
+    _ensure_column(conn, "rooms", "force_unoccupied", "INTEGER NOT NULL DEFAULT 0")
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -524,6 +528,10 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                 version = 5
             if version < 6:
                 _apply_migration_v6(conn)
+                conn.execute("PRAGMA user_version = 6;")
+                version = 6
+            if version < 7:
+                _apply_migration_v7(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()

@@ -51,6 +51,7 @@
 }
 #ipadFrame.has-room-theme #roomTitle,
 #ipadFrame.has-room-theme #currentClass,
+#ipadFrame.has-room-theme #unoccupiedTitle,
 #ipadFrame.has-room-theme #displayTime {
   font-family: var(--theme-font-heading, inherit);
 }
@@ -190,6 +191,30 @@ body.kiosk-mode #currentClass {
   margin-top: clamp(0.35rem, 1vmin, 0.85rem);
   margin-bottom: clamp(0.75rem, 2.2vmin, 1.75rem);
   text-wrap: balance;
+}
+
+body.kiosk-mode #unoccupiedStateBox {
+  gap: clamp(0.9rem, 2.5vmin, 2rem);
+}
+
+body.kiosk-mode #unoccupiedIconWrap {
+  width: clamp(4.25rem, 12vmin, 9rem);
+  height: clamp(4.25rem, 12vmin, 9rem);
+  border-radius: clamp(1rem, 2.5vmin, 2rem);
+}
+
+body.kiosk-mode #unoccupiedIconSvg {
+  width: clamp(2.5rem, 7vmin, 5.25rem);
+  height: clamp(2.5rem, 7vmin, 5.25rem);
+}
+
+body.kiosk-mode #unoccupiedTitle {
+  font-size: clamp(2.25rem, 8.2vmin, 6.75rem);
+  line-height: 1.05;
+}
+
+body.kiosk-mode #unoccupiedSubtitle {
+  font-size: clamp(1rem, 2.8vmin, 2.15rem);
 }
 
 body.kiosk-mode #currentMetaRow {

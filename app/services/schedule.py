@@ -246,12 +246,15 @@ def serialize_age_group(row: sqlite3.Row) -> dict:
 
 
 def serialize_room(row: sqlite3.Row) -> dict:
+    keys = row.keys()
+    force_unoccupied = bool(row["force_unoccupied"]) if "force_unoccupied" in keys else False
     return {
         "id": row["id"],
         "name": row["name"],
         "note": row["note"],
         "defaultAgeGroupId": row["default_age_group_id"],
         "overrideAgeGroupId": row["override_age_group_id"],
+        "forceUnoccupied": force_unoccupied,
         # Legacy-friendly alias for UI convenience
         "ageGroup": row["override_age_group_id"] or row["default_age_group_id"],
         "version": row["version"],

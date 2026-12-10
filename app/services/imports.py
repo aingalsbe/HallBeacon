@@ -159,12 +159,14 @@ def commit_staged_import(
                 override_ag = prev.get("override_age_group_id") if preserve_room_overrides else None
                 if override_ag and override_ag not in existing_age_ids:
                     override_ag = None
+                force_unocc = 1 if (preserve_room_overrides and prev.get("force_unoccupied")) else 0
                 conn.execute(
                     """
-                    INSERT INTO rooms (id, name, note, default_age_group_id, override_age_group_id, version, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 1, ?)
+                    INSERT INTO rooms
+                        (id, name, note, default_age_group_id, override_age_group_id, force_unoccupied, version, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 1, ?)
                     """,
-                    (rid, rdata["name"], note, rdata.get("defaultAgeGroupId"), override_ag, now_iso),
+                    (rid, rdata["name"], note, rdata.get("defaultAgeGroupId"), override_ag, force_unocc, now_iso),
                 )
 
             for cls in incoming_classes:
@@ -227,14 +229,15 @@ def commit_staged_import(
                     if preserve_room_notices and prev.get("note") and not note:
                         note = prev["note"]
                     override_ag = prev.get("override_age_group_id") if preserve_room_overrides else None
+                    force_unocc = 1 if (preserve_room_overrides and prev.get("force_unoccupied")) else 0
                     conn.execute(
                         """
                         UPDATE rooms
                         SET name = ?, note = ?, default_age_group_id = ?, override_age_group_id = ?,
-                            version = version + 1, updated_at = ?
+                            force_unoccupied = ?, version = version + 1, updated_at = ?
                         WHERE id = ?
                         """,
-                        (rdata["name"], note, rdata.get("defaultAgeGroupId"), override_ag, now_iso, rid),
+                        (rdata["name"], note, rdata.get("defaultAgeGroupId"), override_ag, force_unocc, now_iso, rid),
                     )
                     if preserve_admin_classes:
                         conn.execute("DELETE FROM classes WHERE room_id = ? AND source != 'admin'", (rid,))
@@ -392,10 +395,11 @@ def rollback_to_snapshot(
                 ovr_ag = None
             conn.execute(
                 """
-                INSERT INTO rooms (id, name, note, default_age_group_id, override_age_group_id, version, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
+                INSERT INTO rooms
+                    (id, name, note, default_age_group_id, override_age_group_id, force_unoccupied, version, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
                 """,
-                (r["id"], r["name"], r.get("note", ""), def_ag, ovr_ag, now_iso),
+                (r["id"], r["name"], r.get("note", ""), def_ag, ovr_ag, 1 if r.get("force_unoccupied") else 0, now_iso),
             )
             restored_room_ids.add(r["id"])
 

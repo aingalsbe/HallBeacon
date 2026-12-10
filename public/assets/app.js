@@ -955,9 +955,10 @@ function renderDisplay() {
   const current = matchingNow.find(c => !c.cancelled) || matchingNow[0] || null;
   const next = dayClasses.find(c => c.start > time && !c.cancelled) || null;
 
+  const isForcedUnoccupied = Boolean(room.forceUnoccupied);
   const nowMins = hhmmToMinutes(time);
   const minsUntilNext = next ? (hhmmToMinutes(next.start) - nowMins) : Infinity;
-  const showUpNextHero = !current && next && minsUntilNext > 0 && minsUntilNext <= 30;
+  const showUpNextHero = !isForcedUnoccupied && !current && next && minsUntilNext > 0 && minsUntilNext <= 30;
   const afterNext = showUpNextHero
     ? (dayClasses.find(c => c.id !== next.id && c.start >= next.end && !c.cancelled) || null)
     : next;
@@ -1001,6 +1002,11 @@ function renderDisplay() {
   const statusIndicator = document.getElementById('statusIndicator');
   const cancelledPill = document.getElementById('cancelledPill');
   const upNextCountdown = document.getElementById('upNextCountdown');
+  const currentClassContent = document.getElementById('currentClassContent');
+  const unoccupiedStateBox = document.getElementById('unoccupiedStateBox');
+  const unoccupiedIconWrap = document.getElementById('unoccupiedIconWrap');
+  const unoccupiedTitle = document.getElementById('unoccupiedTitle');
+  const unoccupiedSubtitle = document.getElementById('unoccupiedSubtitle');
   const currentHeading = document.getElementById('currentClassHeading');
   const currentClassEl = document.getElementById('currentClass');
   const progressWrap = document.getElementById('classProgressWrap');
@@ -1008,7 +1014,44 @@ function renderDisplay() {
   const progressBar = document.getElementById('classProgressBar');
   const progressText = document.getElementById('classProgressText');
 
-  if (current && current.cancelled) {
+  const showUnoccupiedState = isForcedUnoccupied || (!current && !showUpNextHero);
+
+  if (showUnoccupiedState) {
+    statusText.textContent = 'Unoccupied';
+    statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-300';
+    if (currentClassContent) currentClassContent.classList.add('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.remove('hidden');
+
+    if (unoccupiedIconWrap) {
+      unoccupiedIconWrap.className = useLightCard
+        ? 'inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-stone-300/80 bg-stone-200/70 text-[#475569]'
+        : 'inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-white/15 bg-white/10 text-slate-200';
+      if (activeRoomTheme && activeRoomTheme.accentColor) {
+        unoccupiedIconWrap.style.backgroundColor = hexToRgba(activeRoomTheme.accentColor, useLightCard ? 0.14 : 0.2);
+        unoccupiedIconWrap.style.borderColor = hexToRgba(activeRoomTheme.accentColor, 0.4);
+        unoccupiedIconWrap.style.color = activeRoomTheme.cardText || (useLightCard ? '#1c1f24' : '#ffffff');
+      } else {
+        unoccupiedIconWrap.style.backgroundColor = '';
+        unoccupiedIconWrap.style.borderColor = '';
+        unoccupiedIconWrap.style.color = '';
+      }
+    }
+    if (unoccupiedTitle) {
+      unoccupiedTitle.className = useLightCard
+        ? 'text-3xl sm:text-5xl font-extrabold tracking-tight text-[#1C1F24]'
+        : 'text-3xl sm:text-5xl font-extrabold tracking-tight text-white';
+      unoccupiedTitle.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
+    }
+    if (unoccupiedSubtitle) {
+      unoccupiedSubtitle.className = useLightCard
+        ? 'text-sm sm:text-base font-medium text-[#5B6270]'
+        : 'text-sm sm:text-base font-medium text-slate-400';
+      unoccupiedSubtitle.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
+      unoccupiedSubtitle.textContent = 'No class in session right now';
+    }
+  } else if (current && current.cancelled) {
+    if (currentClassContent) currentClassContent.classList.remove('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.add('hidden');
     currentHeading.textContent = 'Current Class';
     statusText.textContent = 'Cancelled';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-rose-400';
@@ -1023,6 +1066,8 @@ function renderDisplay() {
     document.getElementById('currentWindow').textContent = `${formatTime12h(current.start)} – ${formatTime12h(current.end)}`;
     document.getElementById('currentLeader').textContent = current.leader || '—';
   } else if (current) {
+    if (currentClassContent) currentClassContent.classList.remove('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.add('hidden');
     currentHeading.textContent = 'Current Class';
     statusText.textContent = 'In Session';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse';
@@ -1053,7 +1098,9 @@ function renderDisplay() {
       : 'text-xs sm:text-sm font-semibold text-slate-400 tabular-nums';
     progressText.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
     progressText.textContent = remainM <= 5 ? 'Ending soon' : `${remainM} min left`;
-  } else if (showUpNextHero) {
+  } else {
+    if (currentClassContent) currentClassContent.classList.remove('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.add('hidden');
     currentHeading.textContent = 'Starting Soon';
     statusText.textContent = 'Up Next';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-amber-300 animate-pulse';
@@ -1068,20 +1115,6 @@ function renderDisplay() {
     currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
     document.getElementById('currentWindow').textContent = `${formatTime12h(next.start)} – ${formatTime12h(next.end)}`;
     document.getElementById('currentLeader').textContent = next.leader || '—';
-  } else {
-    currentHeading.textContent = 'Current Class';
-    statusText.textContent = 'Room Open';
-    statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-300';
-    cancelledPill.classList.add('hidden');
-    upNextCountdown.classList.add('hidden');
-    progressWrap.classList.add('hidden');
-    currentClassEl.textContent = 'No Class Scheduled Right Now';
-    currentClassEl.className = useLightCard
-      ? 'text-2xl sm:text-4xl font-bold text-[#5B6270] mb-3'
-      : 'text-2xl sm:text-4xl font-bold text-slate-300 mb-3';
-    currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
-    document.getElementById('currentWindow').textContent = 'Open / Available';
-    document.getElementById('currentLeader').textContent = '—';
   }
 
   if (afterNext) {
@@ -1739,10 +1772,52 @@ function openDeleteAgeModal(groupId, classCount, roomCount) {
   document.getElementById('deleteAgeModal').classList.remove('hidden');
 }
 
+const selectedAdminRoomIds = new Set();
+
+function updateRoomOccupancyBar() {
+  for (const rid of [...selectedAdminRoomIds]) {
+    if (!roomsMap[rid]) selectedAdminRoomIds.delete(rid);
+  }
+  const total = roomsList.length;
+  const unoccCount = roomsList.filter(r => r.forceUnoccupied).length;
+  const selCount = selectedAdminRoomIds.size;
+
+  const roomsCountBadge = document.getElementById('configuredRoomsCountBadge');
+  if (roomsCountBadge) {
+    roomsCountBadge.textContent = `${total} room${total === 1 ? '' : 's'}`;
+  }
+
+  const countBadge = document.getElementById('unoccupiedCountBadge');
+  if (countBadge) {
+    countBadge.textContent = `${unoccCount} of ${total} Forced Unoccupied`;
+    countBadge.className = unoccCount > 0
+      ? 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40'
+      : 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700';
+  }
+  const selText = document.getElementById('selectedRoomsCountText');
+  if (selText) selText.textContent = selCount > 0 ? `${selCount} selected` : '';
+
+  const clearBtn = document.getElementById('clearSelectedRoomsBtn');
+  if (clearBtn) clearBtn.classList.toggle('hidden', selCount === 0);
+
+  const markSelBtn = document.getElementById('markSelectedUnoccupiedBtn');
+  const resumeSelBtn = document.getElementById('resumeSelectedRoomsBtn');
+  if (markSelBtn) markSelBtn.disabled = selCount === 0;
+  if (resumeSelBtn) resumeSelBtn.disabled = selCount === 0;
+
+  const resumeAllBtn = document.getElementById('resumeAllRoomsBtn');
+  if (resumeAllBtn) {
+    resumeAllBtn.className = unoccCount > 0
+      ? 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition'
+      : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-emerald-600/30 text-slate-200 hover:text-emerald-200 border border-slate-700 transition';
+  }
+}
+
 function renderAdminPanel() {
   const query = (document.getElementById('adminSearch').value || '').trim().toLowerCase();
   const grid = document.getElementById('adminRoomsGrid');
   grid.replaceChildren();
+  updateRoomOccupancyBar();
 
   const today = getChurchTodayStr();
   roomsList.forEach(room => {
@@ -1750,12 +1825,21 @@ function renderAdminPanel() {
     if (query && !id.toLowerCase().includes(query) && !room.name.toLowerCase().includes(query)) return;
     const displayTheme = getTheme(room.overrideAgeGroupId || room.defaultAgeGroupId);
     const classCount = scheduleList.filter(c => c.room === id && !isClassArchived(c, today)).length;
+    const isUnocc = Boolean(room.forceUnoccupied);
+
+    const selectCheck = el('input', {
+      type: 'checkbox',
+      'data-select-room': id,
+      title: `Select ${room.name} for bulk occupancy action`,
+      className: 'accent-indigo-500 shrink-0 cursor-pointer'
+    });
+    selectCheck.checked = selectedAdminRoomIds.has(id);
 
     const nameInput = el('input', {
       type: 'text',
       'data-name-room': id,
       value: room.name,
-      className: 'flex-1 min-w-[140px] bg-slate-800/70 text-white font-bold text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+      className: 'flex-1 min-w-[130px] bg-slate-800/70 text-white font-bold text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
     });
 
     const ageSelect = el('select', {
@@ -1778,14 +1862,37 @@ function renderAdminPanel() {
       className: 'w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
     });
 
-    const card = el('div', { className: 'rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4' }, [
+    const headerMetaNodes = [
+      selectCheck,
+      el('span', { className: 'w-3 h-3 rounded-full shrink-0', style: { backgroundColor: displayTheme.bannerBg } }),
+      nameInput,
+      el('span', { className: 'text-xs text-slate-400 shrink-0', text: `${classCount} cls` })
+    ];
+    if (isUnocc) {
+      headerMetaNodes.push(
+        el('span', {
+          className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0',
+          text: 'Unoccupied'
+        })
+      );
+    }
+
+    const card = el('div', {
+      className: isUnocc
+        ? 'rounded-2xl bg-slate-900 border border-amber-500/45 p-5 space-y-4'
+        : 'rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4'
+    }, [
       el('div', { className: 'flex flex-wrap items-center justify-between gap-2' }, [
-        el('div', { className: 'flex items-center gap-2 flex-1 min-w-0' }, [
-          el('span', { className: 'w-3 h-3 rounded-full shrink-0', style: { backgroundColor: displayTheme.bannerBg } }),
-          nameInput,
-          el('span', { className: 'text-xs text-slate-400 shrink-0', text: `${classCount} cls` })
-        ]),
-        el('div', { className: 'flex items-center gap-1.5' }, [
+        el('div', { className: 'flex items-center gap-2 flex-1 min-w-0' }, headerMetaNodes),
+        el('div', { className: 'flex flex-wrap items-center gap-1.5' }, [
+          el('button', {
+            type: 'button',
+            'data-toggle-unoccupied': id,
+            className: isUnocc
+              ? 'text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition'
+              : 'text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition',
+            text: isUnocc ? 'Resume' : 'Unoccupied'
+          }),
           el('button', {
             type: 'button',
             'data-copy-link': id,
@@ -2070,6 +2177,8 @@ async function fetchAdminUsers() {
 
 function renderUsersTable(users) {
   adminUsersCache = users || [];
+  const countBadge = document.getElementById('adminUsersCountBadge');
+  if (countBadge) countBadge.textContent = String(adminUsersCache.length);
   const tbody = document.getElementById('adminUsersBody');
   tbody.replaceChildren();
   adminUsersCache.forEach(u => {
@@ -2164,6 +2273,8 @@ async function fetchAuditLog() {
 }
 
 function renderAuditTable(entries) {
+  const countBadge = document.getElementById('auditCountBadge');
+  if (countBadge) countBadge.textContent = String((entries || []).length);
   const tbody = document.getElementById('adminAuditBody');
   tbody.replaceChildren();
   if (!entries.length) {
@@ -2782,7 +2893,10 @@ document.getElementById('completeResetForm').addEventListener('submit', async (e
   }
 });
 
-document.getElementById('refreshAuditBtn').addEventListener('click', fetchAuditLog);
+document.getElementById('refreshAuditBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  fetchAuditLog();
+});
 document.getElementById('cancelPreviewBtn').addEventListener('click', clearImportPreview);
 document.getElementById('commitImportBtn').addEventListener('click', commitStagedImport);
 document.getElementById('refreshHistoryBtn').addEventListener('click', fetchImportHistory);
@@ -3365,7 +3479,72 @@ document.getElementById('deleteAgeForm').addEventListener('submit', async (e) =>
   showAdminToast(`Reassigned ${data.reassignedClasses} class(es) and deleted age group.`);
 });
 
+async function bulkSetRoomsUnoccupied(unoccupied, opts = {}) {
+  const payload = opts.all
+    ? { unoccupied: Boolean(unoccupied), all: true }
+    : { unoccupied: Boolean(unoccupied), roomIds: opts.roomIds || [] };
+  const res = await apiFetch('/api/rooms/unoccupied', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not update room occupancy.', { isError: true });
+    return;
+  }
+  lastStateEtag = null;
+  await fetchServerState(true);
+  fetchAuditLog();
+  const scopeTxt = opts.all ? 'all rooms' : `${data.updatedCount} room(s)`;
+  showAdminToast(unoccupied ? `Set ${scopeTxt} to Unoccupied.` : `Resumed scheduled display for ${scopeTxt}.`);
+}
+
+document.getElementById('selectAllRoomsCheckBtn').addEventListener('click', () => {
+  const query = (document.getElementById('adminSearch').value || '').trim().toLowerCase();
+  roomsList.forEach(room => {
+    if (!query || room.id.toLowerCase().includes(query) || room.name.toLowerCase().includes(query)) {
+      selectedAdminRoomIds.add(room.id);
+    }
+  });
+  renderAdminPanel();
+});
+
+document.getElementById('clearSelectedRoomsBtn').addEventListener('click', () => {
+  selectedAdminRoomIds.clear();
+  renderAdminPanel();
+});
+
+document.getElementById('markSelectedUnoccupiedBtn').addEventListener('click', () => {
+  const ids = [...selectedAdminRoomIds];
+  if (!ids.length) return;
+  bulkSetRoomsUnoccupied(true, { roomIds: ids });
+});
+
+document.getElementById('resumeSelectedRoomsBtn').addEventListener('click', () => {
+  const ids = [...selectedAdminRoomIds];
+  if (!ids.length) return;
+  bulkSetRoomsUnoccupied(false, { roomIds: ids });
+});
+
+document.getElementById('markAllUnoccupiedBtn').addEventListener('click', () => {
+  if (!window.confirm('Set ALL rooms to Unoccupied? (Up Next and active Room Themes remain visible.)')) return;
+  bulkSetRoomsUnoccupied(true, { all: true });
+});
+
+document.getElementById('resumeAllRoomsBtn').addEventListener('click', () => {
+  bulkSetRoomsUnoccupied(false, { all: true });
+});
+
 document.getElementById('adminRoomsGrid').addEventListener('change', async (e) => {
+  const selectRoomId = e.target.getAttribute('data-select-room');
+  if (selectRoomId) {
+    if (e.target.checked) selectedAdminRoomIds.add(selectRoomId);
+    else selectedAdminRoomIds.delete(selectRoomId);
+    updateRoomOccupancyBar();
+    return;
+  }
   const roomId = e.target.getAttribute('data-age-room');
   if (roomId && roomsMap[roomId]) {
     const prevOverride = roomsMap[roomId].overrideAgeGroupId;
@@ -3432,6 +3611,30 @@ document.getElementById('adminRoomsGrid').addEventListener('input', (e) => {
 });
 
 document.getElementById('adminRoomsGrid').addEventListener('click', async (e) => {
+  const unoccBtn = e.target.closest('[data-toggle-unoccupied]');
+  if (unoccBtn) {
+    const roomId = unoccBtn.getAttribute('data-toggle-unoccupied');
+    const room = roomsMap[roomId];
+    if (!room) return;
+    const prevState = Boolean(room.forceUnoccupied);
+    const nextState = !prevState;
+    const updated = await patchRoom(roomId, { forceUnoccupied: nextState });
+    if (updated) {
+      renderAdminPanel();
+      renderDisplay();
+      fetchAuditLog();
+      showAdminToast(
+        nextState ? `Set ${updated.name} to Unoccupied.` : `Resumed scheduled display for ${updated.name}.`,
+        {
+          onUndo: async () => {
+            const reverted = await patchRoom(roomId, { forceUnoccupied: prevState });
+            if (reverted) { renderAdminPanel(); renderDisplay(); fetchAuditLog(); }
+          }
+        }
+      );
+    }
+    return;
+  }
   const previewBtn = e.target.closest('[data-preview-room]');
   if (previewBtn) {
     document.getElementById('roomSelect').value = previewBtn.getAttribute('data-preview-room');
@@ -4184,36 +4387,15 @@ async function fetchThemesDetailed() {
   } catch (err) {}
 }
 
-function renderThemesTable() {
-  const tbody = document.getElementById('adminThemesBody');
+function renderThemeRowsInto(tbody, rows, emptyMsg, today) {
   if (!tbody) return;
-  const today = getChurchTodayStr();
-  const activeThemes = themesList.filter(t => !isThemeArchived(t, today));
-  const archivedThemes = themesList.filter(t => isThemeArchived(t, today));
-
-  const activeBtn = document.getElementById('themeViewActiveBtn');
-  const archivedBtn = document.getElementById('themeViewArchivedBtn');
-  if (activeBtn && archivedBtn) {
-    activeBtn.textContent = `Active (${activeThemes.length})`;
-    archivedBtn.textContent = `Archived (${archivedThemes.length})`;
-    activeBtn.className = activeThemeListTab === 'active'
-      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition'
-      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
-    archivedBtn.className = activeThemeListTab === 'archived'
-      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-amber-600 text-white transition'
-      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
-  }
-
   tbody.replaceChildren();
-  const rows = activeThemeListTab === 'archived' ? archivedThemes : activeThemes;
   if (!rows.length) {
     tbody.appendChild(el('tr', {}, [
       el('td', {
         colspan: '5',
         className: 'px-4 py-6 text-center text-xs text-slate-500',
-        text: activeThemeListTab === 'archived'
-          ? 'No archived themes yet.'
-          : 'No active or scheduled room themes yet. Create one above!'
+        text: emptyMsg
       })
     ]));
     return;
@@ -4305,6 +4487,30 @@ function renderThemesTable() {
       ])
     );
   });
+}
+
+function renderThemesTable() {
+  const today = getChurchTodayStr();
+  const activeThemes = themesList.filter(t => !isThemeArchived(t, today));
+  const archivedThemes = themesList.filter(t => isThemeArchived(t, today));
+
+  const activeBadge = document.getElementById('activeThemesCountBadge');
+  const archivedBadge = document.getElementById('archivedThemesCountBadge');
+  if (activeBadge) activeBadge.textContent = String(activeThemes.length);
+  if (archivedBadge) archivedBadge.textContent = String(archivedThemes.length);
+
+  renderThemeRowsInto(
+    document.getElementById('adminActiveThemesBody'),
+    activeThemes,
+    'No active or scheduled room themes yet. Build one below!',
+    today
+  );
+  renderThemeRowsInto(
+    document.getElementById('adminArchivedThemesBody'),
+    archivedThemes,
+    'No archived themes yet.',
+    today
+  );
 }
 
 async function extractThemePackageFromFilenames(filenames, labelDesc) {
@@ -4578,15 +4784,6 @@ document.getElementById('themeResetFormBtn').addEventListener('click', resetThem
   });
 });
 
-document.getElementById('themeViewActiveBtn').addEventListener('click', () => {
-  activeThemeListTab = 'active';
-  renderThemesTable();
-});
-document.getElementById('themeViewArchivedBtn').addEventListener('click', () => {
-  activeThemeListTab = 'archived';
-  renderThemesTable();
-});
-
 document.getElementById('themeBuilderForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const editId = document.getElementById('themeEditId').value.trim();
@@ -4653,17 +4850,25 @@ document.getElementById('themeBuilderForm').addEventListener('submit', async (e)
   showAdminToast(`${editId ? 'Updated' : 'Created'} theme "${data.theme.name}".${overlapNote}`);
 });
 
-document.getElementById('adminThemesBody').addEventListener('click', async (e) => {
+async function handleThemeTableClick(e) {
   const editBtn = e.target.closest('[data-theme-edit]');
   if (editBtn) {
     const t = themesList.find(item => item.id === Number(editBtn.getAttribute('data-theme-edit')));
-    if (t) populateThemeFormForEdit(t, false);
+    if (t) {
+      populateThemeFormForEdit(t, false);
+      const formEl = document.getElementById('themeBuilderForm');
+      if (formEl && formEl.scrollIntoView) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     return;
   }
   const dupBtn = e.target.closest('[data-theme-dup]');
   if (dupBtn) {
     const t = themesList.find(item => item.id === Number(dupBtn.getAttribute('data-theme-dup')));
-    if (t) populateThemeFormForEdit(t, true);
+    if (t) {
+      populateThemeFormForEdit(t, true);
+      const formEl = document.getElementById('themeBuilderForm');
+      if (formEl && formEl.scrollIntoView) formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     return;
   }
   const archBtn = e.target.closest('[data-theme-archive]');
@@ -4690,7 +4895,35 @@ document.getElementById('adminThemesBody').addEventListener('click', async (e) =
     await fetchThemesDetailed();
     showAdminToast(`Deleted theme "${t.name}".`);
   }
-});
+}
+
+document.getElementById('adminActiveThemesBody').addEventListener('click', handleThemeTableClick);
+document.getElementById('adminArchivedThemesBody').addEventListener('click', handleThemeTableClick);
+
+function setupCollapsiblePanels() {
+  const togglePanel = (bodyId) => {
+    const body = document.getElementById(bodyId);
+    if (!body) return;
+    const willOpen = body.classList.contains('hidden');
+    body.classList.toggle('hidden', !willOpen);
+    document.querySelectorAll(`[data-collapse-toggle="${bodyId}"]`).forEach(btn => {
+      btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      const lbl = btn.querySelector('[data-collapse-label]');
+      if (lbl) lbl.textContent = willOpen ? 'Collapse' : 'Expand';
+      const chev = btn.querySelector('[data-collapse-chevron]');
+      if (chev) chev.classList.toggle('rotate-180', willOpen);
+    });
+  };
+
+  document.querySelectorAll('[data-collapse-header]').forEach(hdr => {
+    hdr.addEventListener('click', (e) => {
+      // Let interactive controls inside the header (like Refresh) work without toggling unless it's the toggle button itself
+      const clickedToggle = e.target.closest('[data-collapse-toggle]');
+      if (!clickedToggle && e.target.closest('button, a, input, select, label')) return;
+      togglePanel(hdr.getAttribute('data-collapse-header'));
+    });
+  });
+}
 
 document.getElementById('closeArchiveThemeModalBtn').addEventListener('click', () => document.getElementById('archiveThemeModal').classList.add('hidden'));
 document.getElementById('cancelArchiveThemeModalBtn').addEventListener('click', () => document.getElementById('archiveThemeModal').classList.add('hidden'));
@@ -4766,6 +4999,7 @@ document.getElementById('unarchiveThemeForm').addEventListener('submit', async (
 
 (async function init() {
   setupNoAutofillGuards();
+  setupCollapsiblePanels();
   const params = new URLSearchParams(window.location.search);
   const resetToken = params.get('reset');
   if (params.get('kiosk') === '1') {
