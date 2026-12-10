@@ -21,13 +21,19 @@ Every tagged release includes a link to its corresponding GitHub Release page.
   - Added optional staff email storage (`users.email`), configurable outgoing SMTP email delivery (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `APP_BASE_URL`), and a live SMTP readiness indicator for Super Admins.
   - Added **Super-Admin-only** lockout visibility, one-click **Unlock**, and **Single-Use Expiring Recovery Links** (`/?reset=<token>`, 60-minute TTL, SHA-256 hashed in SQLite) that unlock the account, invalidate stale sessions, email the link via SMTP (with one-click copy fallback), and take the user directly to a dedicated **"Set Your New Password"** screen.
   - Enforced `must_change_password` server-side (`403 PASSWORD_CHANGE_REQUIRED`) and across page reloads, and added immediate session invalidation (`users.session_version`) on password changes, recovery links, and role/status updates.
+- **Date-Bounded Room Themes & Image-to-Theme Builder:**
+  - Added `themes` and `theme_rooms` tables (SQLite schema `v5`) supporting temporary room look-and-feel packages (e.g., VBS week, Christmas, Easter, Youth Camp) with Start/Stop dates, multi-room selection or campus-wide **All Rooms**, optional **Custom Badge Text**, and optional Age Group banner override.
+  - Added hardened background image upload (`POST /api/themes/upload-image`, PNG/JPG/WebP up to 8 MB, EXIF-stripped & optimized to WebP inside persistent `DATA_DIR/theme_assets/`) that automatically generates an editable **Theme Package** (colors, WCAG-checked banner contrast, frosted card surface, overlay dimming, extracted swatches, and mood-matched curated fonts) using the **Gemini Interactions API (`gemini-4-hydrogen`)** when `GEMINI_API_KEY` is configured, with seamless local **Pillow** fallback when unconfigured.
+  - Bundled 5 curated offline `.woff2` display fonts (`Fredoka`, `Oswald`, `Montserrat`, `Merriweather`, `Caveat`) plus Clean Sans locally in `public/assets/fonts/` (zero external CDNs).
+  - Added the **Room Themes** Admin sub-tab with quick starter presets, live kiosk preview, Active/Archived tabs, automatic archiving after End Date, manual Archive/Restore with Undo, and Clone.
 - **LBC Negative-White Logo Branding:**
   - Replaced the upper-left admin/default header logo with the trimmed negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background) sized to match the prior header height and scale responsively across phone, iPad, and desktop screens.
   - Added the trimmed, scalable, non-intrusive logo (`LBC-logo-white.png`) to the lower-left of the Door Display and full-bleed Kiosk (`?kiosk=1`) screens, automatically switching to the dark-navy logo (`LBC-logo.png`) when Light theme is active.
 
 ### Upgrade Notes *(Draft)*
-- Automatic, idempotent SQLite schema migration (`v2` → `v4`) runs on startup; existing classes remain active/continuous until dates or archive status are set.
+- Automatic, idempotent SQLite schema migration (`v2` → `v5`) runs on startup; existing classes remain active/continuous until dates or archive status are set.
 - Configure optional `SMTP_*` and `APP_BASE_URL` environment variables (see `.env.example`) to enable automatic recovery emails; without SMTP configured, Super Admins can still generate and copy one-time recovery links manually.
+- Configure optional `GEMINI_API_KEY` (and optional `GEMINI_THEME_MODEL`, default `gemini-4-hydrogen`) to use Gemini AI for image-to-theme extraction; otherwise extraction runs locally via Pillow with zero external calls.
 
 ---
 

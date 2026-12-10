@@ -91,6 +91,10 @@ SMTP_FROM_NAME="LBC Classroom Signs"
 SMTP_USE_TLS=true
 SMTP_USE_SSL=false
 PASSWORD_RESET_TTL_MINUTES=60
+
+# Optional: Gemini AI for image-to-theme extraction (falls back to local Pillow if omitted)
+GEMINI_API_KEY=
+GEMINI_THEME_MODEL=gemini-4-hydrogen
 ```
 
 > **Volume permissions note:** Because the container runs as non-root `appuser` (UID `1000`), ensure `./data` on the host is writable by UID `1000` (`chown -R 1000:1000 ./data`) before starting the updated container.

@@ -105,8 +105,9 @@
         <span id="roomNoteText"></span>
       </div>
 
-      <div id="displayBody" class="p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300">
-        <div id="currentClassCard" class="rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300">
+      <div id="displayBody" class="relative overflow-hidden p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300">
+        <div id="displayBgOverlay" class="hidden absolute inset-0 pointer-events-none transition-colors duration-300"></div>
+        <div id="currentClassCard" class="relative z-10 rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300">
           <div class="flex items-center justify-between gap-2 mb-2">
             <div id="currentClassHeading" class="text-xs font-semibold uppercase tracking-widest text-slate-400">Current Class</div>
             <div class="flex items-center gap-2">
@@ -129,7 +130,7 @@
           </div>
         </div>
 
-        <div id="upNextCard" class="rounded-2xl bg-slate-800/40 border border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300">
+        <div id="upNextCard" class="relative z-10 rounded-2xl bg-slate-800/40 border border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300">
           <div class="flex items-center gap-3">
             <span id="upNextLabel" class="text-xs font-bold uppercase tracking-wider text-slate-400">Up Next</span>
             <span id="nextClass" class="text-base sm:text-lg font-semibold text-slate-200">—</span>
@@ -137,7 +138,7 @@
           <span id="nextWindow" class="text-sm font-medium text-slate-400"></span>
         </div>
 
-        <div id="displayFooter" class="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 pt-1">
+        <div id="displayFooter" class="relative z-10 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 pt-1">
           <div class="flex items-center gap-3 min-w-0">
             <img id="displayLogo" src="/assets/LBC-logo-white.png" alt="Lenexa Baptist Church" class="h-9 sm:h-11 w-auto object-contain opacity-90 select-none pointer-events-none shrink-0" />
             <span id="offlineBadge" class="hidden inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
@@ -394,6 +395,7 @@
         <div class="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-4">
           <button id="subTabRooms" type="button" data-admin-subtab="rooms" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-indigo-600 text-white transition">Rooms</button>
           <button id="subTabClasses" type="button" data-admin-subtab="classes" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Classes</button>
+          <button id="subTabThemes" type="button" data-admin-subtab="themes" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Room Themes</button>
           <button id="subTabAgeGroups" type="button" data-admin-subtab="agegroups" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Age Groups &amp; Colors</button>
           <button id="subTabSettings" type="button" data-admin-subtab="settings" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Settings, Staff &amp; Activity</button>
         </div>
@@ -536,6 +538,238 @@
                 </tr>
               </thead>
               <tbody id="adminClassesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-TAB 2B: ROOM THEMES -->
+      <div id="adminSubThemes" class="hidden space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
+          <form id="themeBuilderForm" class="lg:col-span-3 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 id="themeFormHeading" class="text-base font-bold text-white">Create Room Theme</h3>
+                <p class="text-xs text-slate-400">Apply a temporary look (VBS, Christmas, Easter, Camp) to selected rooms for a date range.</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="themeExtractorBadge" class="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold border bg-slate-800 text-slate-300 border-slate-700"></span>
+                <button id="themeResetFormBtn" type="button" class="hidden text-xs font-semibold text-slate-400 hover:text-white">Cancel Edit</button>
+              </div>
+            </div>
+
+            <input id="themeEditId" type="hidden" value="" />
+            <input id="themeEditVersion" type="hidden" value="" />
+
+            <div class="space-y-1.5">
+              <div class="text-xs text-slate-400">Quick Starter Presets (or upload artwork below to auto-build a theme)</div>
+              <div id="themeStarterButtons" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Theme Name *</span>
+                <input id="themeNameInput" type="text" placeholder="e.g. VBS 2027 — True North" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-3 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Custom Badge Text (Optional)</span>
+                <input id="themeCustomBadgeInput" type="text" placeholder="Blank keeps Age Group (e.g. Kids)" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-3 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Start Date *</span>
+                <input id="themeStartDateInput" type="date" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-3 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Stop / End Date *</span>
+                <input id="themeEndDateInput" type="date" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-3 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+            </div>
+
+            <!-- BACKGROUND IMAGE UPLOAD + AUTO THEME PACKAGE -->
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-semibold text-slate-200">Background Image (Optional — Auto-Builds Theme Package)</div>
+                  <div class="text-[11px] text-slate-400">Upload PNG, JPG, or WebP (max 8 MB). Extracts editable colors &amp; curated fonts automatically.</div>
+                </div>
+                <button id="themeRemoveImageBtn" type="button" class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-600/15 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition">
+                  Remove Image
+                </button>
+              </div>
+              <label id="themeImageDropZone" for="themeImageInput" class="flex items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/70 px-4 py-4 text-center cursor-pointer transition">
+                <span class="text-xl">🎨</span>
+                <span class="text-xs sm:text-sm font-medium text-slate-300">Click or drop event artwork here to upload &amp; generate theme package</span>
+                <input id="themeImageInput" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" />
+              </label>
+              <div id="themeImageStatus" class="hidden rounded-lg px-3 py-2 text-xs font-medium"></div>
+              <div id="themeExtractedWrap" class="hidden space-y-2 pt-1">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span class="text-slate-400">Extracted Artwork Swatches — click to apply to:</span>
+                  <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700 text-[11px]">
+                    <button type="button" data-swatch-target="banner" class="px-2 py-0.5 rounded bg-indigo-600 text-white font-semibold">Banner</button>
+                    <button type="button" data-swatch-target="accent" class="px-2 py-0.5 rounded text-slate-300 hover:text-white font-semibold">Accent</button>
+                    <button type="button" data-swatch-target="card" class="px-2 py-0.5 rounded text-slate-300 hover:text-white font-semibold">Card</button>
+                    <button type="button" data-swatch-target="overlay" class="px-2 py-0.5 rounded text-slate-300 hover:text-white font-semibold">Overlay</button>
+                  </div>
+                </div>
+                <div id="themeExtractedSwatches" class="flex flex-wrap gap-2"></div>
+              </div>
+            </div>
+
+            <!-- ROOM SELECTION -->
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-4">
+                  <label class="inline-flex items-center gap-2 text-xs text-slate-200 font-semibold cursor-pointer">
+                    <input id="themeApplyAllRoomsCheck" type="checkbox" class="accent-indigo-500" />
+                    <span>Apply to All Rooms</span>
+                  </label>
+                  <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input id="themeOverrideBannerCheck" type="checkbox" checked class="accent-indigo-500" />
+                    <span>Override Age Group banner color</span>
+                  </label>
+                </div>
+                <div id="themeRoomBulkBtns" class="flex items-center gap-1.5 text-[11px]">
+                  <button id="themeSelectAllRoomsBtn" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700">Select All</button>
+                  <button id="themeClearRoomsBtn" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700">Clear</button>
+                </div>
+              </div>
+              <div id="themeRoomChecklistWrap" class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- EDITABLE COLORS & FONTS -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Banner Color</span>
+                <div class="flex items-center gap-2">
+                  <input id="themeBannerPicker" type="color" value="#0f766e" class="h-9 w-11 rounded-lg bg-slate-800 border border-slate-700 cursor-pointer" />
+                  <input id="themeBannerHex" type="text" value="#0f766e" pattern="^#[0-9a-fA-F]{6}$" required class="flex-1 bg-slate-800 text-slate-100 font-mono text-sm rounded-lg px-2.5 py-1.5 border border-slate-700" />
+                </div>
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Accent / Progress Color</span>
+                <div class="flex items-center gap-2">
+                  <input id="themeAccentPicker" type="color" value="#f59e0b" class="h-9 w-11 rounded-lg bg-slate-800 border border-slate-700 cursor-pointer" />
+                  <input id="themeAccentHex" type="text" value="#f59e0b" pattern="^#[0-9a-fA-F]{6}$" required class="flex-1 bg-slate-800 text-slate-100 font-mono text-sm rounded-lg px-2.5 py-1.5 border border-slate-700" />
+                </div>
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Card Surface &amp; Tint</span>
+                <div class="flex items-center gap-2">
+                  <select id="themeCardSurfaceSelect" class="bg-slate-800 text-slate-100 text-xs rounded-lg px-2 py-2 border border-slate-700">
+                    <option value="dark">Dark Frosted</option>
+                    <option value="light">Light Frosted</option>
+                  </select>
+                  <input id="themeCardBgPicker" type="color" value="#1e293b" class="h-9 w-10 rounded-lg bg-slate-800 border border-slate-700 cursor-pointer" />
+                  <input id="themeCardBgHex" type="text" value="#1e293b" pattern="^#[0-9a-fA-F]{6}$" required class="flex-1 min-w-0 bg-slate-800 text-slate-100 font-mono text-xs rounded-lg px-2 py-2 border border-slate-700" />
+                </div>
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Canvas / Scrim Color</span>
+                <div class="flex items-center gap-2">
+                  <input id="themePageBgPicker" type="color" value="#0f172a" class="h-9 w-11 rounded-lg bg-slate-800 border border-slate-700 cursor-pointer" />
+                  <input id="themePageBgHex" type="text" value="#0f172a" pattern="^#[0-9a-fA-F]{6}$" required class="flex-1 bg-slate-800 text-slate-100 font-mono text-sm rounded-lg px-2.5 py-1.5 border border-slate-700" />
+                </div>
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="flex items-center justify-between mb-1 text-slate-300">
+                  <span>Card Opacity</span>
+                  <span id="themeCardOpacityLabel" class="font-mono text-slate-400">84%</span>
+                </span>
+                <input id="themeCardOpacityInput" type="range" min="45" max="100" value="84" class="w-full accent-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="flex items-center justify-between mb-1 text-slate-300">
+                  <span>Background Overlay Dimming</span>
+                  <span id="themeOverlayOpacityLabel" class="font-mono text-slate-400">45%</span>
+                </span>
+                <input id="themeOverlayOpacityInput" type="range" min="0" max="85" value="45" class="w-full accent-indigo-500" />
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Heading Font (Curated)</span>
+                <select id="themeFontHeadingSelect" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-2 border border-slate-700"></select>
+              </label>
+              <label class="block text-xs text-slate-400">
+                <span class="block mb-1 text-slate-300">Body Font (Curated)</span>
+                <select id="themeFontBodySelect" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-2 border border-slate-700"></select>
+              </label>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span id="themeContrastBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border"></span>
+              <button id="themeSubmitBtn" type="submit" class="px-5 py-2 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                Create Theme
+              </button>
+            </div>
+          </form>
+
+          <!-- LIVE THEME DOOR SIGN PREVIEW -->
+          <div class="lg:col-span-2 rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400">Live Kiosk Theme Preview</h3>
+              <span id="themePreviewExtractorTag" class="hidden text-[11px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-semibold"></span>
+            </div>
+            <div id="themeMiniFrame" class="rounded-2xl overflow-hidden border border-slate-700 shadow-xl bg-slate-900">
+              <div id="themeMiniBanner" class="px-5 py-4 flex items-center justify-between" style="background-color:#0f766e;color:#ffffff">
+                <div>
+                  <span id="themeMiniBadge" class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-white/20">Kids</span>
+                  <div id="themeMiniRoom" class="text-xl font-extrabold mt-1">Kids Wing 105</div>
+                </div>
+                <div class="text-right">
+                  <div id="themeMiniTime" class="text-lg font-bold tabular-nums">9:30 AM</div>
+                  <div class="text-xs opacity-80">Sunday</div>
+                </div>
+              </div>
+              <div id="themeMiniBody" class="relative overflow-hidden p-4 space-y-3 bg-slate-900">
+                <div id="themeMiniOverlay" class="absolute inset-0 pointer-events-none"></div>
+                <div id="themeMiniCard" class="relative z-10 rounded-xl p-4 space-y-2 border border-white/15 backdrop-blur-sm">
+                  <div id="themeMiniHeadingLabel" class="text-[10px] uppercase tracking-widest font-semibold opacity-75">Current Class</div>
+                  <div id="themeMiniClass" class="text-lg font-bold">VBS Morning Rally</div>
+                  <div id="themeMiniMeta" class="text-xs opacity-80">9:30 AM – 10:45 AM · Sam Sievers</div>
+                  <div class="w-full h-2 rounded-full bg-black/25 overflow-hidden mt-2">
+                    <div id="themeMiniProgress" class="h-full rounded-full" style="width:55%;background-color:#f59e0b"></div>
+                  </div>
+                </div>
+                <div id="themeMiniUpNext" class="relative z-10 rounded-xl px-3.5 py-2.5 border border-white/10 flex items-center justify-between text-xs backdrop-blur-sm">
+                  <span class="font-semibold">Up Next · Crafts &amp; Games</span>
+                  <span class="opacity-75">10:45 AM</span>
+                </div>
+                <div class="relative z-10 flex items-center justify-between pt-1">
+                  <img id="themeMiniLogo" src="/assets/LBC-logo-white.png" alt="LBC" class="h-6 w-auto object-contain opacity-90" />
+                  <span id="themeMiniUpdated" class="text-[10px] opacity-70">Updated 9:30 AM</span>
+                </div>
+              </div>
+            </div>
+            <p class="text-xs text-slate-400">
+              Themes automatically activate on their Start Date, expire into Archived after their End Date, and sync to all wall iPads within 15 seconds.
+            </p>
+          </div>
+        </div>
+
+        <!-- CONFIGURED THEMES LIST -->
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-semibold text-white">Room Themes</h3>
+              <p class="text-xs text-slate-400">Active &amp; scheduled themes apply automatically by date. Restore any archived theme to reuse it next year.</p>
+            </div>
+            <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+              <button id="themeViewActiveBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition">Active (0)</button>
+              <button id="themeViewArchivedBtn" type="button" class="px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition">Archived (0)</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
+                <tr>
+                  <th class="px-4 py-3">Theme</th>
+                  <th class="px-4 py-3">Rooms</th>
+                  <th class="px-4 py-3">Dates &amp; Status</th>
+                  <th class="px-4 py-3">Colors &amp; Fonts</th>
+                  <th class="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminThemesBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
             </table>
           </div>
         </div>
@@ -830,6 +1064,55 @@
       <div class="flex justify-end gap-2">
         <button id="cancelDeleteAgeBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Cancel</button>
         <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">Reassign &amp; Delete</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ARCHIVE THEME MODAL -->
+  <div id="archiveThemeModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="archiveThemeForm" class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-white">Archive Room Theme</h3>
+        <button id="closeArchiveThemeModalBtn" type="button" class="text-slate-400 hover:text-white text-sm font-semibold">Close</button>
+      </div>
+      <p id="archiveThemeSummary" class="text-xs text-slate-300 bg-slate-800/80 rounded-xl px-3 py-2 border border-slate-700"></p>
+      <label class="block text-xs text-slate-400">
+        <span class="block mb-1 text-slate-300">End Date (defaults to today if left blank)</span>
+        <input id="archiveThemeEndDateInput" type="date" class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      </label>
+      <p class="text-xs text-slate-400">
+        Archived themes immediately stop appearing on wall kiosks and can be restored anytime to reuse for future events.
+      </p>
+      <div id="archiveThemeError" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"></div>
+      <div class="flex justify-end gap-2">
+        <button id="cancelArchiveThemeModalBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Cancel</button>
+        <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition">Archive Theme</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- UNARCHIVE / RESTORE THEME MODAL -->
+  <div id="unarchiveThemeModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <form id="unarchiveThemeForm" class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-white">Restore Archived Theme</h3>
+        <button id="closeUnarchiveThemeModalBtn" type="button" class="text-slate-400 hover:text-white text-sm font-semibold">Close</button>
+      </div>
+      <p id="unarchiveThemeSummary" class="text-xs text-slate-300 bg-slate-800/80 rounded-xl px-3 py-2 border border-slate-700"></p>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block text-xs text-slate-400">
+          <span class="block mb-1 text-slate-300">Start Date</span>
+          <input id="unarchiveThemeStartInput" type="date" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3 py-2 border border-slate-700" />
+        </label>
+        <label class="block text-xs text-slate-400">
+          <span class="block mb-1 text-slate-300">End Date</span>
+          <input id="unarchiveThemeEndInput" type="date" required class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3 py-2 border border-slate-700" />
+        </label>
+      </div>
+      <div id="unarchiveThemeError" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"></div>
+      <div class="flex justify-end gap-2">
+        <button id="cancelUnarchiveThemeModalBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Cancel</button>
+        <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">Restore Theme</button>
       </div>
     </form>
   </div>

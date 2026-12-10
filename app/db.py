@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -246,6 +246,51 @@ def _apply_migration_v4(conn: sqlite3.Connection):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reset_tokens_expires ON password_reset_tokens(expires_at)")
 
 
+def _apply_migration_v5(conn: sqlite3.Connection):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS themes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            custom_badge TEXT NOT NULL DEFAULT '',
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            archived INTEGER NOT NULL DEFAULT 0,
+            apply_all_rooms INTEGER NOT NULL DEFAULT 0,
+            override_age_banner INTEGER NOT NULL DEFAULT 1,
+            banner_bg TEXT NOT NULL DEFAULT '#4338ca',
+            banner_text TEXT NOT NULL DEFAULT '#ffffff',
+            accent_color TEXT NOT NULL DEFAULT '#6366f1',
+            page_bg TEXT NOT NULL DEFAULT '#0f172a',
+            card_surface TEXT NOT NULL DEFAULT 'dark',
+            card_bg TEXT NOT NULL DEFAULT '#1e293b',
+            card_opacity REAL NOT NULL DEFAULT 0.84,
+            card_text TEXT NOT NULL DEFAULT '#ffffff',
+            card_muted_text TEXT NOT NULL DEFAULT '#cbd5e1',
+            font_heading TEXT NOT NULL DEFAULT 'modern',
+            font_body TEXT NOT NULL DEFAULT 'clean',
+            bg_image_filename TEXT,
+            bg_overlay_color TEXT NOT NULL DEFAULT '#0f172a',
+            bg_overlay_opacity REAL NOT NULL DEFAULT 0.45,
+            extracted_palette_json TEXT NOT NULL DEFAULT '[]',
+            version INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS theme_rooms (
+            theme_id INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+            room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+            PRIMARY KEY (theme_id, room_id)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_themes_active_dates ON themes(archived, start_date, end_date)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_rooms_room ON theme_rooms(room_id)")
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -430,6 +475,10 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                 version = 3
             if version < 4:
                 _apply_migration_v4(conn)
+                conn.execute("PRAGMA user_version = 4;")
+                version = 4
+            if version < 5:
+                _apply_migration_v5(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()

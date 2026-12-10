@@ -13,6 +13,17 @@ let ageGroupsMap = {};
 let roomsList = [];
 let roomsMap = {};
 let scheduleList = [];
+let themesList = [];
+let fontPresets = [
+  { id: 'clean', label: 'Clean Sans (Default)', stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
+  { id: 'playful', label: 'Playful / VBS Rounded (Fredoka)', stack: '"LBC Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif' },
+  { id: 'bold', label: 'Bold Impact (Oswald)', stack: '"LBC Oswald", "Arial Narrow", Impact, sans-serif' },
+  { id: 'modern', label: 'Modern Geometric (Montserrat)', stack: '"LBC Montserrat", "Segoe UI", Roboto, sans-serif' },
+  { id: 'classic', label: 'Classic Serif (Merriweather)', stack: '"LBC Merriweather", Georgia, "Times New Roman", serif' },
+  { id: 'handcrafted', label: 'Handcrafted Display (Caveat)', stack: '"LBC Caveat", "Brush Script MT", cursive' }
+];
+let starterThemePresets = [];
+let geminiThemesConfigured = false;
 const STATE_CACHE_KEY = 'lbc_signs_cached_state_v1';
 let appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true };
 let lastStateEtag = null;
@@ -164,6 +175,8 @@ function applyStatePayload(data, fromCache = false) {
   roomsList = data.rooms || [];
   roomsMap = data.roomsMap || {};
   scheduleList = data.scheduleList || [];
+  themesList = data.themes || [];
+  if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
   if (!fromCache) {
     isOffline = false;
     lastSyncedAt = Date.now();
@@ -373,6 +386,50 @@ function getChurchTodayStr() {
   return `${correctedNow.getFullYear()}-${String(correctedNow.getMonth() + 1).padStart(2, '0')}-${String(correctedNow.getDate()).padStart(2, '0')}`;
 }
 
+function addDaysDateStr(yyyyMmDd, days) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
+  if (!m) return yyyyMmDd;
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function hexToRgba(hex, alpha = 1) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || '').trim());
+  if (!m) return `rgba(15, 23, 42, ${alpha})`;
+  return `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${alpha})`;
+}
+
+function getFontStack(presetId) {
+  const found = fontPresets.find(f => f.id === presetId);
+  return found ? found.stack : fontPresets[0].stack;
+}
+
+function isThemeArchived(theme, todayStr = getChurchTodayStr()) {
+  if (!theme) return false;
+  if (theme.archived) return true;
+  if (theme.endDate && todayStr && todayStr > theme.endDate) return true;
+  return false;
+}
+
+function getActiveThemeForRoom(roomId, activeDate = getChurchTodayStr()) {
+  if (!roomId || !themesList.length) return null;
+  const matching = themesList.filter(t => {
+    if (isThemeArchived(t, activeDate)) return false;
+    if (t.startDate && activeDate && activeDate < t.startDate) return false;
+    if (t.endDate && activeDate && activeDate > t.endDate) return false;
+    return Boolean(t.applyAllRooms) || (Array.isArray(t.roomIds) && t.roomIds.includes(roomId));
+  });
+  if (!matching.length) return null;
+  // Room-specific themes take precedence over All-Rooms themes; newest ID breaks ties
+  matching.sort((a, b) => {
+    const specDiff = Number(Boolean(a.applyAllRooms)) - Number(Boolean(b.applyAllRooms));
+    if (specDiff !== 0) return specDiff;
+    return (b.id || 0) - (a.id || 0);
+  });
+  return matching[0];
+}
+
 function addMonthsDateStr(yyyyMmDd, months) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(yyyyMmDd || '').trim());
   if (!m) return yyyyMmDd;
@@ -537,66 +594,167 @@ function populateSelectors() {
   syncCreateClassDateDefaults(false);
 }
 
-function applyDisplayTheme() {
+function applyDisplayTheme(activeRoomTheme = null) {
   const isLight = (appSettings && appSettings.theme) === 'light';
   const view = document.getElementById('viewDisplay');
   const frame = document.getElementById('ipadFrame');
   const body = document.getElementById('displayBody');
+  const bgOverlay = document.getElementById('displayBgOverlay');
   const card = document.getElementById('currentClassCard');
   const nextCard = document.getElementById('upNextCard');
+  const headingEl = document.getElementById('currentClassHeading');
+  const timeLbl = document.getElementById('currentTimeLabel');
+  const leaderLbl = document.getElementById('currentLeaderLabel');
+  const windowEl = document.getElementById('currentWindow');
+  const leaderEl = document.getElementById('currentLeader');
+  const upNextLbl = document.getElementById('upNextLabel');
+  const nextClassEl = document.getElementById('nextClass');
+  const nextWinEl = document.getElementById('nextWindow');
+  const displayFooter = document.getElementById('displayFooter');
 
-  view.style.backgroundColor = isLight ? '#FAF8F4' : '';
-  document.body.style.backgroundColor = (isLight && isKioskMode) ? '#FAF8F4' : '';
-  frame.className = isLight
-    ? 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-xl border border-stone-200 transition-colors duration-300 bg-white'
-    : 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border border-slate-800 transition-colors duration-300 bg-slate-900';
-  body.className = isLight
-    ? 'p-6 sm:p-10 space-y-6 bg-[#FAF8F4] transition-colors duration-300'
-    : 'p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300';
-  card.className = isLight
-    ? 'rounded-2xl bg-white border border-stone-200 p-6 sm:p-8 shadow-sm transition-colors duration-300'
-    : 'rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300';
-  nextCard.className = isLight
-    ? 'rounded-2xl bg-white border border-stone-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-colors duration-300'
-    : 'rounded-2xl bg-slate-800/40 border border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300';
+  if (activeRoomTheme) {
+    const isLightSurface = activeRoomTheme.cardSurface === 'light';
+    const cardAlpha = typeof activeRoomTheme.cardOpacity === 'number' ? activeRoomTheme.cardOpacity : 0.84;
+    const overlayAlpha = typeof activeRoomTheme.bgOverlayOpacity === 'number' ? activeRoomTheme.bgOverlayOpacity : 0.45;
+    const cardRgba = hexToRgba(activeRoomTheme.cardBg || (isLightSurface ? '#ffffff' : '#1e293b'), cardAlpha);
+    const nextCardRgba = hexToRgba(activeRoomTheme.cardBg || (isLightSurface ? '#ffffff' : '#1e293b'), Math.max(0.55, cardAlpha - 0.08));
+    const pageBg = activeRoomTheme.pageBg || '#0f172a';
+    const borderCls = isLightSurface ? 'border-stone-200/80' : 'border-white/15';
 
-  document.getElementById('currentClassHeading').className = isLight
-    ? 'text-xs font-semibold uppercase tracking-widest text-[#5B6270]'
-    : 'text-xs font-semibold uppercase tracking-widest text-slate-400';
-  document.getElementById('currentTimeLabel').className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
-  document.getElementById('currentLeaderLabel').className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
-  document.getElementById('currentWindow').className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
-  document.getElementById('currentLeader').className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
-  document.getElementById('upNextLabel').className = isLight
-    ? 'text-xs font-bold uppercase tracking-wider text-[#5B6270]'
-    : 'text-xs font-bold uppercase tracking-wider text-slate-400';
-  document.getElementById('nextClass').className = isLight
-    ? 'text-base sm:text-lg font-semibold text-[#1C1F24]'
-    : 'text-base sm:text-lg font-semibold text-slate-200';
-  document.getElementById('nextWindow').className = isLight
-    ? 'text-sm font-medium text-[#5B6270]'
-    : 'text-sm font-medium text-slate-400';
+    view.style.backgroundColor = pageBg;
+    document.body.style.backgroundColor = isKioskMode ? pageBg : '';
 
-  const displayLogo = document.getElementById('displayLogo');
-  if (displayLogo) {
-    const desiredSrc = isLight ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
-    if (displayLogo.getAttribute('src') !== desiredSrc) {
-      displayLogo.setAttribute('src', desiredSrc);
+    frame.className = `has-room-theme w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border ${isLightSurface ? 'border-stone-200' : 'border-slate-800'} transition-colors duration-300`;
+    frame.style.setProperty('--theme-font-heading', activeRoomTheme.fontHeadingStack || getFontStack(activeRoomTheme.fontHeading));
+    frame.style.setProperty('--theme-font-body', activeRoomTheme.fontBodyStack || getFontStack(activeRoomTheme.fontBody));
+    frame.style.backgroundColor = pageBg;
+
+    body.className = 'relative overflow-hidden p-6 sm:p-10 space-y-6 transition-colors duration-300';
+    body.style.backgroundColor = pageBg;
+    if (activeRoomTheme.bgImageUrl) {
+      body.style.backgroundImage = `url("${activeRoomTheme.bgImageUrl}")`;
+      body.style.backgroundSize = 'cover';
+      body.style.backgroundPosition = 'center';
+      if (bgOverlay) {
+        bgOverlay.classList.remove('hidden');
+        bgOverlay.style.backgroundColor = hexToRgba(activeRoomTheme.bgOverlayColor || pageBg, overlayAlpha);
+      }
+    } else {
+      body.style.backgroundImage = '';
+      if (bgOverlay) {
+        bgOverlay.classList.add('hidden');
+        bgOverlay.style.backgroundColor = '';
+      }
+    }
+
+    card.className = `relative z-10 rounded-2xl border ${borderCls} p-6 sm:p-8 shadow-lg backdrop-blur-md transition-colors duration-300`;
+    card.style.backgroundColor = cardRgba;
+    nextCard.className = `relative z-10 rounded-2xl border ${borderCls} px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-md backdrop-blur-md transition-colors duration-300`;
+    nextCard.style.backgroundColor = nextCardRgba;
+
+    const txt = activeRoomTheme.cardText || (isLightSurface ? '#1c1f24' : '#ffffff');
+    const muted = activeRoomTheme.cardMutedText || (isLightSurface ? '#5b6270' : '#cbd5e1');
+    headingEl.className = 'text-xs font-semibold uppercase tracking-widest';
+    headingEl.style.color = muted;
+    timeLbl.className = '';
+    timeLbl.style.color = muted;
+    leaderLbl.className = '';
+    leaderLbl.style.color = muted;
+    windowEl.className = 'font-semibold';
+    windowEl.style.color = txt;
+    leaderEl.className = 'font-semibold';
+    leaderEl.style.color = txt;
+    upNextLbl.className = 'text-xs font-bold uppercase tracking-wider';
+    upNextLbl.style.color = muted;
+    nextClassEl.className = 'text-base sm:text-lg font-semibold';
+    nextClassEl.style.color = txt;
+    nextWinEl.className = 'text-sm font-medium';
+    nextWinEl.style.color = muted;
+
+    const canvasHex = activeRoomTheme.bgImageUrl ? (activeRoomTheme.bgOverlayColor || pageBg) : pageBg;
+    const isLightCanvas = hexToLuminance(canvasHex) > 0.42;
+    if (displayFooter) {
+      displayFooter.style.color = isLightCanvas ? '#475569' : '#cbd5e1';
+    }
+    const displayLogo = document.getElementById('displayLogo');
+    if (displayLogo) {
+      const desiredSrc = isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+      if (displayLogo.getAttribute('src') !== desiredSrc) {
+        displayLogo.setAttribute('src', desiredSrc);
+      }
+    }
+  } else {
+    frame.style.removeProperty('--theme-font-heading');
+    frame.style.removeProperty('--theme-font-body');
+    frame.style.backgroundColor = '';
+    body.style.backgroundColor = '';
+    body.style.backgroundImage = '';
+    body.style.backgroundSize = '';
+    body.style.backgroundPosition = '';
+    if (bgOverlay) {
+      bgOverlay.classList.add('hidden');
+      bgOverlay.style.backgroundColor = '';
+    }
+    card.style.backgroundColor = '';
+    nextCard.style.backgroundColor = '';
+    [headingEl, timeLbl, leaderLbl, windowEl, leaderEl, upNextLbl, nextClassEl, nextWinEl].forEach(n => {
+      if (n) n.style.color = '';
+    });
+    if (displayFooter) displayFooter.style.color = '';
+
+    view.style.backgroundColor = isLight ? '#FAF8F4' : '';
+    document.body.style.backgroundColor = (isLight && isKioskMode) ? '#FAF8F4' : '';
+    frame.className = isLight
+      ? 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-xl border border-stone-200 transition-colors duration-300 bg-white'
+      : 'w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border border-slate-800 transition-colors duration-300 bg-slate-900';
+    body.className = isLight
+      ? 'relative overflow-hidden p-6 sm:p-10 space-y-6 bg-[#FAF8F4] transition-colors duration-300'
+      : 'relative overflow-hidden p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300';
+    card.className = isLight
+      ? 'relative z-10 rounded-2xl bg-white border border-stone-200 p-6 sm:p-8 shadow-sm transition-colors duration-300'
+      : 'relative z-10 rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300';
+    nextCard.className = isLight
+      ? 'relative z-10 rounded-2xl bg-white border border-stone-200 px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-sm transition-colors duration-300'
+      : 'relative z-10 rounded-2xl bg-slate-800/40 border border-slate-800 px-6 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300';
+
+    headingEl.className = isLight
+      ? 'text-xs font-semibold uppercase tracking-widest text-[#5B6270]'
+      : 'text-xs font-semibold uppercase tracking-widest text-slate-400';
+    timeLbl.className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
+    leaderLbl.className = isLight ? 'text-[#5B6270]' : 'text-slate-400';
+    windowEl.className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
+    leaderEl.className = isLight ? 'font-semibold text-[#1C1F24]' : 'font-semibold text-white';
+    upNextLbl.className = isLight
+      ? 'text-xs font-bold uppercase tracking-wider text-[#5B6270]'
+      : 'text-xs font-bold uppercase tracking-wider text-slate-400';
+    nextClassEl.className = isLight
+      ? 'text-base sm:text-lg font-semibold text-[#1C1F24]'
+      : 'text-base sm:text-lg font-semibold text-slate-200';
+    nextWinEl.className = isLight
+      ? 'text-sm font-medium text-[#5B6270]'
+      : 'text-sm font-medium text-slate-400';
+
+    const displayLogo = document.getElementById('displayLogo');
+    if (displayLogo) {
+      const desiredSrc = isLight ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+      if (displayLogo.getAttribute('src') !== desiredSrc) {
+        displayLogo.setAttribute('src', desiredSrc);
+      }
     }
   }
 
+  const useLightNote = activeRoomTheme ? (activeRoomTheme.cardSurface === 'light') : isLight;
   const noteBanner = document.getElementById('roomNoteBanner');
   noteBanner.className = noteBanner.classList.contains('hidden')
-    ? (isLight
+    ? (useLightNote
         ? 'hidden px-6 sm:px-10 py-3 bg-amber-100 border-b border-amber-300 text-amber-950 text-sm sm:text-base font-medium flex items-center gap-2'
         : 'hidden px-6 sm:px-10 py-3 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-sm sm:text-base font-medium flex items-center gap-2')
-    : (isLight
+    : (useLightNote
         ? 'px-6 sm:px-10 py-3 bg-amber-100 border-b border-amber-300 text-amber-950 text-sm sm:text-base font-medium flex items-center gap-2'
         : 'px-6 sm:px-10 py-3 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-sm sm:text-base font-medium flex items-center gap-2');
 }
 
 function renderDisplay() {
-  applyDisplayTheme();
   const isLight = (appSettings && appSettings.theme) === 'light';
   const showLogo = appSettings.showLogo !== false;
   const logoPlate = document.getElementById('headerLogoPlate');
@@ -609,6 +767,7 @@ function renderDisplay() {
 
   const urlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
   if (urlKiosk && requestedUrlRoom && roomsList.length && !roomsMap[requestedUrlRoom]) {
+    applyDisplayTheme(null);
     ipadFrame.classList.add('hidden');
     unknownCard.classList.remove('hidden');
     document.getElementById('unknownRoomHeading').textContent = `Room "${requestedUrlRoom}" Not Found`;
@@ -621,6 +780,9 @@ function renderDisplay() {
 
   const roomId = document.getElementById('roomSelect').value;
   const { day, time, date: activeDate } = getActiveDayAndTime();
+  const activeRoomTheme = getActiveThemeForRoom(roomId, activeDate);
+  applyDisplayTheme(activeRoomTheme);
+
   const room = roomsMap[roomId];
   if (!room) return;
 
@@ -647,14 +809,21 @@ function renderDisplay() {
     null;
   const theme = effectiveAgeId ? getTheme(effectiveAgeId) : FALLBACK_THEME;
 
+  const useThemeBanner = Boolean(activeRoomTheme && activeRoomTheme.overrideAgeBanner);
+  const effectiveBannerBg = useThemeBanner ? activeRoomTheme.bannerBg : theme.bannerBg;
+  const effectiveBannerText = useThemeBanner ? activeRoomTheme.bannerText : theme.bannerText;
+  const effectiveBadgeLabel = (activeRoomTheme && activeRoomTheme.customBadge) ? activeRoomTheme.customBadge : theme.label;
+  const effectiveAccentBg = (activeRoomTheme && activeRoomTheme.accentColor) ? activeRoomTheme.accentColor : theme.bannerBg;
+  const useLightCard = activeRoomTheme ? (activeRoomTheme.cardSurface === 'light') : isLight;
+
   const bannerEl = document.getElementById('ageBanner');
   bannerEl.className = 'px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300';
-  bannerEl.style.backgroundColor = theme.bannerBg;
-  bannerEl.style.color = theme.bannerText;
-  lastRenderedBannerBg = theme.bannerBg || '#1e293b';
+  bannerEl.style.backgroundColor = effectiveBannerBg;
+  bannerEl.style.color = effectiveBannerText;
+  lastRenderedBannerBg = effectiveBannerBg || '#1e293b';
   updateThemeColorMeta();
 
-  document.getElementById('ageBadge').textContent = theme.label;
+  document.getElementById('ageBadge').textContent = effectiveBadgeLabel;
   document.getElementById('roomTitle').textContent = room.name;
   document.getElementById('displayTime').textContent = formatTime12h(time);
   document.getElementById('displayDay').textContent = day || '—';
@@ -686,7 +855,8 @@ function renderDisplay() {
     upNextCountdown.classList.add('hidden');
     progressWrap.classList.add('hidden');
     currentClassEl.textContent = current.title;
-    currentClassEl.className = isLight
+    currentClassEl.style.color = '';
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-rose-700 line-through mb-3'
       : 'text-2xl sm:text-4xl font-bold text-rose-300 line-through mb-3';
     document.getElementById('currentWindow').textContent = `${formatTime12h(current.start)} – ${formatTime12h(current.end)}`;
@@ -698,9 +868,10 @@ function renderDisplay() {
     cancelledPill.classList.add('hidden');
     upNextCountdown.classList.add('hidden');
     currentClassEl.textContent = current.title;
-    currentClassEl.className = isLight
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-[#1C1F24] mb-3'
       : 'text-2xl sm:text-4xl font-bold text-white mb-3';
+    currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
     document.getElementById('currentWindow').textContent = `${formatTime12h(current.start)} – ${formatTime12h(current.end)}`;
     document.getElementById('currentLeader').textContent = current.leader || '—';
 
@@ -711,14 +882,15 @@ function renderDisplay() {
     const remainM = Math.max(0, endM - nowMins);
     const pct = Math.round((elapsedM / totalM) * 100);
     progressWrap.classList.remove('hidden');
-    progressTrack.className = isLight
+    progressTrack.className = useLightCard
       ? 'w-full h-3 rounded-full bg-[#E7E3DC] overflow-hidden'
       : 'w-full h-3 rounded-full bg-slate-700/80 overflow-hidden';
     progressBar.style.width = `${pct}%`;
-    progressBar.style.backgroundColor = theme.bannerBg;
-    progressText.className = isLight
+    progressBar.style.backgroundColor = effectiveAccentBg;
+    progressText.className = useLightCard
       ? 'text-xs sm:text-sm font-semibold text-[#5B6270] tabular-nums'
       : 'text-xs sm:text-sm font-semibold text-slate-400 tabular-nums';
+    progressText.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
     progressText.textContent = remainM <= 5 ? 'Ending soon' : `${remainM} min left`;
   } else if (showUpNextHero) {
     currentHeading.textContent = 'Starting Soon';
@@ -729,9 +901,10 @@ function renderDisplay() {
     upNextCountdown.classList.remove('hidden');
     progressWrap.classList.add('hidden');
     currentClassEl.textContent = next.title;
-    currentClassEl.className = isLight
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-[#1C1F24] mb-3'
       : 'text-2xl sm:text-4xl font-bold text-white mb-3';
+    currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
     document.getElementById('currentWindow').textContent = `${formatTime12h(next.start)} – ${formatTime12h(next.end)}`;
     document.getElementById('currentLeader').textContent = next.leader || '—';
   } else {
@@ -742,9 +915,10 @@ function renderDisplay() {
     upNextCountdown.classList.add('hidden');
     progressWrap.classList.add('hidden');
     currentClassEl.textContent = 'No Class Scheduled Right Now';
-    currentClassEl.className = isLight
+    currentClassEl.className = useLightCard
       ? 'text-2xl sm:text-4xl font-bold text-[#5B6270] mb-3'
       : 'text-2xl sm:text-4xl font-bold text-slate-300 mb-3';
+    currentClassEl.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
     document.getElementById('currentWindow').textContent = 'Open / Available';
     document.getElementById('currentLeader').textContent = '—';
   }
@@ -929,12 +1103,14 @@ function switchAdminSubTab(subTab) {
   activeAdminSubTab = subTab;
   document.getElementById('adminSubRooms').classList.toggle('hidden', subTab !== 'rooms');
   document.getElementById('adminSubClasses').classList.toggle('hidden', subTab !== 'classes');
+  document.getElementById('adminSubThemes').classList.toggle('hidden', subTab !== 'themes');
   document.getElementById('adminSubAgeGroups').classList.toggle('hidden', subTab !== 'agegroups');
   document.getElementById('adminSubSettings').classList.toggle('hidden', subTab !== 'settings');
 
   const map = {
     rooms: 'subTabRooms',
     classes: 'subTabClasses',
+    themes: 'subTabThemes',
     agegroups: 'subTabAgeGroups',
     settings: 'subTabSettings'
   };
@@ -948,6 +1124,7 @@ function switchAdminSubTab(subTab) {
 
   if (subTab === 'agegroups') fetchAgeGroupsDetailed();
   if (subTab === 'classes') syncCreateClassDateDefaults(false);
+  if (subTab === 'themes') fetchThemesDetailed();
   if (subTab === 'settings') {
     renderSettingsControls();
     resetNoAutofillInputs(document.getElementById('createUserForm'));
@@ -1777,7 +1954,7 @@ function setKioskMode(enabled, opts = {}) {
   document.getElementById('topHeader').classList.toggle('hidden', isKioskMode);
   const hideExit = opts.hideExit !== undefined ? Boolean(opts.hideExit) : isUrlKiosk;
   document.getElementById('exitKioskBtn').classList.toggle('hidden', !isKioskMode || hideExit);
-  applyDisplayTheme();
+  renderDisplay();
   updateThemeColorMeta();
 }
 
@@ -3130,6 +3307,792 @@ const dropZone = document.getElementById('dropZone');
 dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('border-indigo-500'); });
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-indigo-500'));
 dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('border-indigo-500'); handleSpreadsheetFile(e.dataTransfer.files[0]); });
+
+// ============================================================================
+// ROOM THEMES BUILDER, IMAGE-TO-THEME EXTRACTOR & ARCHIVING
+// ============================================================================
+let activeThemeListTab = 'active';
+let activeArchiveThemeId = null;
+let activeUnarchiveThemeId = null;
+let currentThemeBgFilename = null;
+let currentThemeBgUrl = null;
+let currentThemeExtractedPalette = [];
+let activeSwatchTarget = 'banner';
+
+function populateThemeFontSelects() {
+  const hSel = document.getElementById('themeFontHeadingSelect');
+  const bSel = document.getElementById('themeFontBodySelect');
+  if (!hSel || !bSel) return;
+  const prevH = hSel.value || 'playful';
+  const prevB = bSel.value || 'clean';
+  hSel.replaceChildren();
+  bSel.replaceChildren();
+  fontPresets.forEach(fp => {
+    hSel.appendChild(el('option', { value: fp.id, text: fp.label, style: { fontFamily: fp.stack } }));
+    bSel.appendChild(el('option', { value: fp.id, text: fp.label, style: { fontFamily: fp.stack } }));
+  });
+  hSel.value = fontPresets.some(f => f.id === prevH) ? prevH : 'modern';
+  bSel.value = fontPresets.some(f => f.id === prevB) ? prevB : 'clean';
+}
+
+function renderThemeStarterButtons() {
+  const wrap = document.getElementById('themeStarterButtons');
+  if (!wrap) return;
+  wrap.replaceChildren();
+  starterThemePresets.forEach(preset => {
+    const btn = el('button', {
+      type: 'button',
+      'data-starter-theme': preset.id,
+      className: 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition'
+    }, [
+      el('span', { className: 'w-3 h-3 rounded-full border border-white/30', style: { backgroundColor: preset.bannerBg } }),
+      el('span', { text: preset.label })
+    ]);
+    wrap.appendChild(btn);
+  });
+}
+
+function renderThemeRoomChecklist(selectedIds = null) {
+  const wrap = document.getElementById('themeRoomChecklistWrap');
+  if (!wrap) return;
+  const currentChecked = selectedIds !== null
+    ? new Set(selectedIds)
+    : new Set([...wrap.querySelectorAll('input[data-theme-room-check]:checked')].map(i => i.value));
+  const allRoomsMode = document.getElementById('themeApplyAllRoomsCheck').checked;
+  wrap.classList.toggle('opacity-40', allRoomsMode);
+  wrap.classList.toggle('pointer-events-none', allRoomsMode);
+  const bulkBtns = document.getElementById('themeRoomBulkBtns');
+  if (bulkBtns) bulkBtns.classList.toggle('hidden', allRoomsMode);
+
+  wrap.replaceChildren();
+  roomsList.forEach(room => {
+    const chk = el('input', {
+      type: 'checkbox',
+      value: room.id,
+      'data-theme-room-check': '1',
+      className: 'accent-indigo-500 shrink-0'
+    });
+    chk.checked = currentChecked.has(room.id);
+    wrap.appendChild(
+      el('label', { className: 'flex items-center gap-1.5 text-xs text-slate-300 bg-slate-900/70 px-2 py-1.5 rounded-lg border border-slate-800 cursor-pointer truncate' }, [
+        chk,
+        el('span', { className: 'truncate', title: room.name, text: room.name })
+      ])
+    );
+  });
+}
+
+function renderThemeExtractedSwatches() {
+  const wrap = document.getElementById('themeExtractedWrap');
+  const list = document.getElementById('themeExtractedSwatches');
+  if (!wrap || !list) return;
+  if (!currentThemeExtractedPalette.length) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  wrap.classList.remove('hidden');
+  list.replaceChildren();
+  currentThemeExtractedPalette.forEach(hex => {
+    list.appendChild(
+      el('button', {
+        type: 'button',
+        'data-extracted-hex': hex,
+        title: `Apply ${hex} to ${activeSwatchTarget}`,
+        className: 'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-200 transition cursor-pointer'
+      }, [
+        el('span', { className: 'w-4 h-4 rounded-full border border-white/30', style: { backgroundColor: hex } }),
+        el('span', { text: hex })
+      ])
+    );
+  });
+}
+
+function showThemeImageStatus(msg, isError = false) {
+  const elBox = document.getElementById('themeImageStatus');
+  if (!elBox) return;
+  if (!msg) {
+    elBox.classList.add('hidden');
+    return;
+  }
+  elBox.textContent = msg;
+  elBox.className = isError
+    ? 'rounded-lg px-3 py-2 text-xs font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30'
+    : 'rounded-lg px-3 py-2 text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+  elBox.classList.remove('hidden');
+}
+
+function applyThemePackageToForm(pkg, opts = {}) {
+  const setColor = (pickerId, hexId, val) => {
+    if (!val || !/^#[0-9a-f]{6}$/i.test(val)) return;
+    document.getElementById(pickerId).value = val;
+    document.getElementById(hexId).value = val;
+  };
+  setColor('themeBannerPicker', 'themeBannerHex', pkg.bannerBg);
+  setColor('themeAccentPicker', 'themeAccentHex', pkg.accentColor);
+  setColor('themeCardBgPicker', 'themeCardBgHex', pkg.cardBg);
+  setColor('themePageBgPicker', 'themePageBgHex', pkg.pageBg || pkg.bgOverlayColor);
+  if (pkg.cardSurface) document.getElementById('themeCardSurfaceSelect').value = pkg.cardSurface;
+  if (typeof pkg.cardOpacity === 'number') {
+    const pct = Math.round(pkg.cardOpacity * 100);
+    document.getElementById('themeCardOpacityInput').value = String(pct);
+    document.getElementById('themeCardOpacityLabel').textContent = `${pct}%`;
+  }
+  if (typeof pkg.bgOverlayOpacity === 'number') {
+    const pct = Math.round(pkg.bgOverlayOpacity * 100);
+    document.getElementById('themeOverlayOpacityInput').value = String(pct);
+    document.getElementById('themeOverlayOpacityLabel').textContent = `${pct}%`;
+  }
+  if (pkg.fontHeading) document.getElementById('themeFontHeadingSelect').value = pkg.fontHeading;
+  if (pkg.fontBody) document.getElementById('themeFontBodySelect').value = pkg.fontBody;
+
+  if (opts.fillNameIfEmpty) {
+    const nameEl = document.getElementById('themeNameInput');
+    if (!nameEl.value.trim() && (pkg.suggestedName || pkg.name)) {
+      nameEl.value = pkg.suggestedName || pkg.name;
+    }
+    const badgeEl = document.getElementById('themeCustomBadgeInput');
+    if (!badgeEl.value.trim() && (pkg.suggestedBadge || pkg.customBadge)) {
+      badgeEl.value = pkg.suggestedBadge || pkg.customBadge;
+    }
+  } else if (opts.forceMeta) {
+    if (pkg.name) document.getElementById('themeNameInput').value = pkg.name;
+    document.getElementById('themeCustomBadgeInput').value = pkg.customBadge || '';
+  }
+
+  if (Array.isArray(pkg.extractedPalette)) {
+    currentThemeExtractedPalette = pkg.extractedPalette;
+    renderThemeExtractedSwatches();
+  }
+  const tag = document.getElementById('themePreviewExtractorTag');
+  if (tag) {
+    if (pkg.extractor === 'gemini') {
+      tag.textContent = 'Generated by Gemini AI';
+      tag.classList.remove('hidden');
+    } else if (pkg.extractor === 'pillow') {
+      tag.textContent = 'Extracted via Pillow';
+      tag.classList.remove('hidden');
+    } else {
+      tag.classList.add('hidden');
+    }
+  }
+  renderThemeLivePreview();
+}
+
+function renderThemeLivePreview() {
+  const validHex = (val, fallback) => (/^#[0-9a-f]{6}$/i.test(String(val || '').trim()) ? String(val).trim() : fallback);
+  const bannerBg = validHex(document.getElementById('themeBannerHex').value, '#0f766e');
+  const bannerText = pickAutoTextColor(bannerBg);
+  const accentColor = validHex(document.getElementById('themeAccentHex').value, '#f59e0b');
+  const cardSurface = document.getElementById('themeCardSurfaceSelect').value || 'dark';
+  const cardBg = validHex(document.getElementById('themeCardBgHex').value, cardSurface === 'light' ? '#ffffff' : '#1e293b');
+  const pageBg = validHex(document.getElementById('themePageBgHex').value, '#0f172a');
+  const cardOpacity = Number(document.getElementById('themeCardOpacityInput').value || 84) / 100;
+  const overlayOpacity = Number(document.getElementById('themeOverlayOpacityInput').value || 45) / 100;
+  const fontHeading = document.getElementById('themeFontHeadingSelect').value || 'modern';
+  const fontBody = document.getElementById('themeFontBodySelect').value || 'clean';
+  const customBadge = document.getElementById('themeCustomBadgeInput').value.trim();
+  const overrideBanner = document.getElementById('themeOverrideBannerCheck').checked;
+
+  document.getElementById('themeCardOpacityLabel').textContent = `${Math.round(cardOpacity * 100)}%`;
+  document.getElementById('themeOverlayOpacityLabel').textContent = `${Math.round(overlayOpacity * 100)}%`;
+
+  const ratio = calcContrastRatio(bannerBg, bannerText);
+  const contrastBadge = document.getElementById('themeContrastBadge');
+  contrastBadge.textContent = `Banner Contrast ${ratio}:1 · ${ratio >= 7 ? 'WCAG AAA' : (ratio >= 4.5 ? 'WCAG AA' : 'Low')}`;
+  contrastBadge.className = ratio >= 4.5
+    ? 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+    : 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30';
+
+  const miniFrame = document.getElementById('themeMiniFrame');
+  const miniBanner = document.getElementById('themeMiniBanner');
+  const miniBody = document.getElementById('themeMiniBody');
+  const miniOverlay = document.getElementById('themeMiniOverlay');
+  const miniCard = document.getElementById('themeMiniCard');
+  const miniUpNext = document.getElementById('themeMiniUpNext');
+  const miniRoom = document.getElementById('themeMiniRoom');
+  const miniClass = document.getElementById('themeMiniClass');
+  const miniTime = document.getElementById('themeMiniTime');
+  const miniLogo = document.getElementById('themeMiniLogo');
+  const miniUpdated = document.getElementById('themeMiniUpdated');
+
+  const hStack = getFontStack(fontHeading);
+  const bStack = getFontStack(fontBody);
+  miniFrame.style.fontFamily = bStack;
+  miniRoom.style.fontFamily = hStack;
+  miniClass.style.fontFamily = hStack;
+  miniTime.style.fontFamily = hStack;
+
+  miniBanner.style.backgroundColor = overrideBanner ? bannerBg : '#0369a1';
+  miniBanner.style.color = overrideBanner ? bannerText : '#ffffff';
+  document.getElementById('themeMiniBadge').textContent = customBadge || 'Kids';
+
+  miniBody.style.backgroundColor = pageBg;
+  if (currentThemeBgUrl) {
+    miniBody.style.backgroundImage = `url("${currentThemeBgUrl}")`;
+    miniBody.style.backgroundSize = 'cover';
+    miniBody.style.backgroundPosition = 'center';
+    miniOverlay.style.backgroundColor = hexToRgba(pageBg, overlayOpacity);
+    miniOverlay.classList.remove('hidden');
+  } else {
+    miniBody.style.backgroundImage = '';
+    miniOverlay.classList.add('hidden');
+  }
+
+  const cardTxt = (cardSurface === 'light' && calcContrastRatio(cardBg, '#1c1f24') >= 4.5)
+    ? '#1c1f24'
+    : (calcContrastRatio(cardBg, '#ffffff') >= 4.5 ? '#ffffff' : '#1c1f24');
+  miniCard.style.backgroundColor = hexToRgba(cardBg, cardOpacity);
+  miniCard.style.color = cardTxt;
+  miniUpNext.style.backgroundColor = hexToRgba(cardBg, Math.max(0.55, cardOpacity - 0.08));
+  miniUpNext.style.color = cardTxt;
+  document.getElementById('themeMiniProgress').style.backgroundColor = accentColor;
+
+  const isLightCanvas = hexToLuminance(pageBg) > 0.42;
+  miniLogo.setAttribute('src', isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png');
+  miniUpdated.style.color = isLightCanvas ? '#475569' : '#cbd5e1';
+}
+
+function resetThemeForm() {
+  const today = getChurchTodayStr();
+  document.getElementById('themeEditId').value = '';
+  document.getElementById('themeEditVersion').value = '';
+  document.getElementById('themeFormHeading').textContent = 'Create Room Theme';
+  document.getElementById('themeSubmitBtn').textContent = 'Create Theme';
+  document.getElementById('themeResetFormBtn').classList.add('hidden');
+  document.getElementById('themeNameInput').value = '';
+  document.getElementById('themeCustomBadgeInput').value = '';
+  document.getElementById('themeStartDateInput').value = today;
+  document.getElementById('themeEndDateInput').value = addDaysDateStr(today, 6);
+  document.getElementById('themeApplyAllRoomsCheck').checked = false;
+  document.getElementById('themeOverrideBannerCheck').checked = true;
+  currentThemeBgFilename = null;
+  currentThemeBgUrl = null;
+  currentThemeExtractedPalette = [];
+  document.getElementById('themeRemoveImageBtn').classList.add('hidden');
+  showThemeImageStatus('');
+  renderThemeExtractedSwatches();
+  renderThemeRoomChecklist([]);
+  applyThemePackageToForm({
+    bannerBg: '#0f766e',
+    accentColor: '#f59e0b',
+    cardSurface: 'dark',
+    cardBg: '#1e293b',
+    cardOpacity: 0.84,
+    pageBg: '#0f172a',
+    bgOverlayOpacity: 0.45,
+    fontHeading: 'playful',
+    fontBody: 'clean'
+  });
+}
+
+function populateThemeFormForEdit(t, isDuplicate = false) {
+  const today = getChurchTodayStr();
+  document.getElementById('themeEditId').value = isDuplicate ? '' : String(t.id);
+  document.getElementById('themeEditVersion').value = isDuplicate ? '' : String(t.version || 1);
+  document.getElementById('themeFormHeading').textContent = isDuplicate ? `Duplicate Theme — ${t.name}` : `Edit Theme — ${t.name}`;
+  document.getElementById('themeSubmitBtn').textContent = isDuplicate ? 'Create Duplicate Theme' : 'Save Theme';
+  document.getElementById('themeResetFormBtn').classList.remove('hidden');
+  document.getElementById('themeNameInput').value = isDuplicate ? `${t.name} (Copy)` : t.name;
+  document.getElementById('themeCustomBadgeInput').value = t.customBadge || '';
+  document.getElementById('themeStartDateInput').value = isDuplicate ? today : t.startDate;
+  document.getElementById('themeEndDateInput').value = isDuplicate ? addDaysDateStr(today, 6) : t.endDate;
+  document.getElementById('themeApplyAllRoomsCheck').checked = Boolean(t.applyAllRooms);
+  document.getElementById('themeOverrideBannerCheck').checked = Boolean(t.overrideAgeBanner);
+  currentThemeBgFilename = t.bgImageFilename || null;
+  currentThemeBgUrl = t.bgImageUrl || null;
+  currentThemeExtractedPalette = Array.isArray(t.extractedPalette) ? [...t.extractedPalette] : [];
+  document.getElementById('themeRemoveImageBtn').classList.toggle('hidden', !currentThemeBgFilename);
+  showThemeImageStatus(currentThemeBgFilename ? 'Using saved background artwork.' : '');
+  renderThemeRoomChecklist(t.roomIds || []);
+  applyThemePackageToForm({
+    bannerBg: t.bannerBg,
+    accentColor: t.accentColor,
+    cardSurface: t.cardSurface,
+    cardBg: t.cardBg,
+    cardOpacity: t.cardOpacity,
+    pageBg: t.pageBg,
+    bgOverlayOpacity: t.bgOverlayOpacity,
+    fontHeading: t.fontHeading,
+    fontBody: t.fontBody,
+    extractedPalette: currentThemeExtractedPalette
+  });
+}
+
+async function fetchThemesDetailed() {
+  try {
+    const res = await fetch('/api/themes');
+    if (!res.ok) return;
+    const data = await res.json();
+    themesList = data.themes || [];
+    if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
+    starterThemePresets = data.starterPresets || [];
+    geminiThemesConfigured = Boolean(data.geminiConfigured);
+
+    const extBadge = document.getElementById('themeExtractorBadge');
+    if (extBadge) {
+      extBadge.textContent = geminiThemesConfigured ? 'Image AI: Gemini + Pillow' : 'Image Extractor: Local Pillow';
+      extBadge.className = geminiThemesConfigured
+        ? 'inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+        : 'inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-semibold border bg-slate-800 text-slate-300 border-slate-700';
+    }
+
+    populateThemeFontSelects();
+    renderThemeStarterButtons();
+    renderThemeRoomChecklist();
+    if (!document.getElementById('themeEditId').value && !document.getElementById('themeStartDateInput').value) {
+      resetThemeForm();
+    } else {
+      renderThemeLivePreview();
+    }
+    renderThemesTable();
+  } catch (err) {}
+}
+
+function renderThemesTable() {
+  const tbody = document.getElementById('adminThemesBody');
+  if (!tbody) return;
+  const today = getChurchTodayStr();
+  const activeThemes = themesList.filter(t => !isThemeArchived(t, today));
+  const archivedThemes = themesList.filter(t => isThemeArchived(t, today));
+
+  const activeBtn = document.getElementById('themeViewActiveBtn');
+  const archivedBtn = document.getElementById('themeViewArchivedBtn');
+  if (activeBtn && archivedBtn) {
+    activeBtn.textContent = `Active (${activeThemes.length})`;
+    archivedBtn.textContent = `Archived (${archivedThemes.length})`;
+    activeBtn.className = activeThemeListTab === 'active'
+      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white transition'
+      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
+    archivedBtn.className = activeThemeListTab === 'archived'
+      ? 'px-3 py-1 rounded-md text-xs font-semibold bg-amber-600 text-white transition'
+      : 'px-3 py-1 rounded-md text-xs font-semibold text-slate-300 hover:text-white transition';
+  }
+
+  tbody.replaceChildren();
+  const rows = activeThemeListTab === 'archived' ? archivedThemes : activeThemes;
+  if (!rows.length) {
+    tbody.appendChild(el('tr', {}, [
+      el('td', {
+        colspan: '5',
+        className: 'px-4 py-6 text-center text-xs text-slate-500',
+        text: activeThemeListTab === 'archived'
+          ? 'No archived themes yet.'
+          : 'No active or scheduled room themes yet. Create one above!'
+      })
+    ]));
+    return;
+  }
+
+  rows.forEach(t => {
+    const itemArchived = isThemeArchived(t, today);
+    const isActiveNow = !itemArchived && t.startDate <= today && today <= t.endDate;
+    const isUpcoming = !itemArchived && today < t.startDate;
+
+    let statusPill;
+    if (itemArchived) {
+      statusPill = el('span', {
+        className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300',
+        text: t.archived ? 'Archived' : 'Ended'
+      });
+    } else if (isActiveNow) {
+      statusPill = el('span', {
+        className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300',
+        text: 'Active Now'
+      });
+    } else if (isUpcoming) {
+      statusPill = el('span', {
+        className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-indigo-500/20 text-indigo-300',
+        text: 'Upcoming'
+      });
+    } else {
+      statusPill = el('span', { className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-700 text-slate-300', text: 'Scheduled' });
+    }
+
+    const thumbNode = t.bgImageUrl
+      ? el('img', { src: t.bgImageUrl, alt: t.name, className: 'w-12 h-8 rounded-lg object-cover border border-slate-700 shrink-0' })
+      : el('span', { className: 'w-12 h-8 rounded-lg border border-white/20 shrink-0 inline-block', style: { backgroundColor: t.bannerBg } });
+
+    const roomLabel = t.applyAllRooms
+      ? 'All Rooms'
+      : ((t.roomIds && t.roomIds.length) ? (t.roomIds.length <= 4 ? t.roomIds.join(', ') : `${t.roomIds.slice(0, 3).join(', ')} +${t.roomIds.length - 3}`) : 'No rooms');
+
+    const fhObj = fontPresets.find(f => f.id === t.fontHeading) || fontPresets[0];
+    const actionBtns = [
+      el('button', { type: 'button', 'data-theme-edit': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white border border-slate-700 transition', text: 'Edit' }),
+      el('button', { type: 'button', 'data-theme-dup': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition', text: 'Clone' })
+    ];
+    if (itemArchived) {
+      actionBtns.push(
+        el('button', { type: 'button', 'data-theme-unarchive': String(t.id), className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 transition', text: 'Restore' })
+      );
+    } else {
+      actionBtns.push(
+        el('button', { type: 'button', 'data-theme-archive': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition', text: 'Archive' })
+      );
+    }
+    actionBtns.push(
+      el('button', { type: 'button', 'data-theme-delete': String(t.id), className: 'px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-400 hover:text-rose-200 border border-slate-700 transition', text: 'Del' })
+    );
+
+    tbody.appendChild(
+      el('tr', { className: 'hover:bg-slate-800/40' }, [
+        el('td', { className: 'px-4 py-3' }, [
+          el('div', { className: 'flex items-center gap-3' }, [
+            thumbNode,
+            el('div', {}, [
+              el('div', { className: 'font-semibold text-white', text: t.name }),
+              el('div', { className: 'text-xs text-slate-400', text: t.customBadge ? `Badge: "${t.customBadge}"` : (t.overrideAgeBanner ? 'Overrides banner color' : 'Keeps Age Group banner') })
+            ])
+          ])
+        ]),
+        el('td', { className: 'px-4 py-3 text-xs text-slate-300', text: roomLabel }),
+        el('td', { className: 'px-4 py-3 whitespace-nowrap text-xs space-y-1' }, [
+          el('div', { className: 'text-slate-200', text: `${formatDateShort(t.startDate)} – ${formatDateShort(t.endDate)}` }),
+          el('div', {}, [statusPill])
+        ]),
+        el('td', { className: 'px-4 py-3 text-xs' }, [
+          el('div', { className: 'flex items-center gap-1.5 mb-1' }, [
+            el('span', { className: 'w-3.5 h-3.5 rounded-full border border-white/25', title: `Banner ${t.bannerBg}`, style: { backgroundColor: t.bannerBg } }),
+            el('span', { className: 'w-3.5 h-3.5 rounded-full border border-white/25', title: `Accent ${t.accentColor}`, style: { backgroundColor: t.accentColor } }),
+            el('span', { className: 'w-3.5 h-3.5 rounded-full border border-white/25', title: `Card ${t.cardBg}`, style: { backgroundColor: t.cardBg } })
+          ]),
+          el('div', { className: 'text-slate-400', text: fhObj.label })
+        ]),
+        el('td', { className: 'px-4 py-3 text-right whitespace-nowrap' }, [
+          el('div', { className: 'inline-flex items-center gap-1' }, actionBtns)
+        ])
+      ])
+    );
+  });
+}
+
+async function handleThemeImageUpload(file) {
+  if (!file) return;
+  showThemeImageStatus(`Uploading "${file.name}" and generating theme package...`, false);
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const res = await apiFetch('/api/themes/upload-image', { method: 'POST', body: form });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showThemeImageStatus(data.error || 'Could not process uploaded image.', true);
+      return;
+    }
+    currentThemeBgFilename = data.bgImageFilename;
+    currentThemeBgUrl = data.bgImageUrl;
+    document.getElementById('themeRemoveImageBtn').classList.remove('hidden');
+    const pkg = data.suggestedPackage || {};
+    applyThemePackageToForm(pkg, { fillNameIfEmpty: true });
+    const via = pkg.extractor === 'gemini' ? 'Gemini AI' : 'local Pillow analysis';
+    showThemeImageStatus(`Uploaded "${file.name}" and built an editable theme package via ${via}. Tweak any color or font below!`, false);
+  } catch (err) {
+    showThemeImageStatus(`Image upload error: ${err.message}`, true);
+  }
+}
+
+function openArchiveThemeModal(themeId) {
+  const t = themesList.find(item => item.id === themeId);
+  if (!t) return;
+  activeArchiveThemeId = themeId;
+  document.getElementById('archiveThemeError').classList.add('hidden');
+  document.getElementById('archiveThemeSummary').textContent = `${t.name} · ${formatDateShort(t.startDate)} – ${formatDateShort(t.endDate)}`;
+  document.getElementById('archiveThemeEndDateInput').value = getChurchTodayStr();
+  document.getElementById('archiveThemeModal').classList.remove('hidden');
+}
+
+function openUnarchiveThemeModal(themeId) {
+  const t = themesList.find(item => item.id === themeId);
+  if (!t) return;
+  activeUnarchiveThemeId = themeId;
+  const today = getChurchTodayStr();
+  document.getElementById('unarchiveThemeError').classList.add('hidden');
+  document.getElementById('unarchiveThemeSummary').textContent = `${t.name} (Previously ${formatDateShort(t.startDate)} – ${formatDateShort(t.endDate)})`;
+  document.getElementById('unarchiveThemeStartInput').value = today;
+  document.getElementById('unarchiveThemeEndInput').value = addDaysDateStr(today, 6);
+  document.getElementById('unarchiveThemeModal').classList.remove('hidden');
+}
+
+// Theme Builder Event Listeners
+document.getElementById('themeStarterButtons').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-starter-theme]');
+  if (!btn) return;
+  const preset = starterThemePresets.find(p => p.id === btn.getAttribute('data-starter-theme'));
+  if (!preset) return;
+  applyThemePackageToForm(preset, { forceMeta: !document.getElementById('themeEditId').value });
+  showAdminToast(`Applied "${preset.label}" starter palette & fonts.`);
+});
+
+document.querySelectorAll('[data-swatch-target]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    activeSwatchTarget = btn.getAttribute('data-swatch-target');
+    document.querySelectorAll('[data-swatch-target]').forEach(b => {
+      b.className = b.getAttribute('data-swatch-target') === activeSwatchTarget
+        ? 'px-2 py-0.5 rounded bg-indigo-600 text-white font-semibold'
+        : 'px-2 py-0.5 rounded text-slate-300 hover:text-white font-semibold';
+    });
+    renderThemeExtractedSwatches();
+  });
+});
+
+document.getElementById('themeExtractedSwatches').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-extracted-hex]');
+  if (!btn) return;
+  const hex = btn.getAttribute('data-extracted-hex');
+  if (activeSwatchTarget === 'banner') {
+    document.getElementById('themeBannerPicker').value = hex;
+    document.getElementById('themeBannerHex').value = hex;
+  } else if (activeSwatchTarget === 'accent') {
+    document.getElementById('themeAccentPicker').value = hex;
+    document.getElementById('themeAccentHex').value = hex;
+  } else if (activeSwatchTarget === 'card') {
+    document.getElementById('themeCardBgPicker').value = hex;
+    document.getElementById('themeCardBgHex').value = hex;
+  } else if (activeSwatchTarget === 'overlay') {
+    document.getElementById('themePageBgPicker').value = hex;
+    document.getElementById('themePageBgHex').value = hex;
+  }
+  renderThemeLivePreview();
+});
+
+document.getElementById('themeImageInput').addEventListener('change', (e) => {
+  handleThemeImageUpload(e.target.files[0]);
+  e.target.value = '';
+});
+const themeDropZone = document.getElementById('themeImageDropZone');
+themeDropZone.addEventListener('dragover', (e) => { e.preventDefault(); themeDropZone.classList.add('border-indigo-500'); });
+themeDropZone.addEventListener('dragleave', () => themeDropZone.classList.remove('border-indigo-500'));
+themeDropZone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  themeDropZone.classList.remove('border-indigo-500');
+  handleThemeImageUpload(e.dataTransfer.files[0]);
+});
+
+document.getElementById('themeRemoveImageBtn').addEventListener('click', () => {
+  currentThemeBgFilename = null;
+  currentThemeBgUrl = null;
+  currentThemeExtractedPalette = [];
+  document.getElementById('themeRemoveImageBtn').classList.add('hidden');
+  showThemeImageStatus('');
+  renderThemeExtractedSwatches();
+  renderThemeLivePreview();
+});
+
+document.getElementById('themeApplyAllRoomsCheck').addEventListener('change', () => renderThemeRoomChecklist());
+document.getElementById('themeSelectAllRoomsBtn').addEventListener('click', () => renderThemeRoomChecklist(roomsList.map(r => r.id)));
+document.getElementById('themeClearRoomsBtn').addEventListener('click', () => renderThemeRoomChecklist([]));
+document.getElementById('themeResetFormBtn').addEventListener('click', resetThemeForm);
+
+[
+  ['themeBannerPicker', 'themeBannerHex'],
+  ['themeAccentPicker', 'themeAccentHex'],
+  ['themeCardBgPicker', 'themeCardBgHex'],
+  ['themePageBgPicker', 'themePageBgHex']
+].forEach(([pId, hId]) => {
+  document.getElementById(pId).addEventListener('input', (e) => {
+    document.getElementById(hId).value = e.target.value;
+    renderThemeLivePreview();
+  });
+  document.getElementById(hId).addEventListener('input', (e) => {
+    if (/^#[0-9a-f]{6}$/i.test(e.target.value.trim())) {
+      document.getElementById(pId).value = e.target.value.trim();
+    }
+    renderThemeLivePreview();
+  });
+});
+
+['themeCustomBadgeInput', 'themeOverrideBannerCheck', 'themeCardSurfaceSelect', 'themeCardOpacityInput', 'themeOverlayOpacityInput', 'themeFontHeadingSelect', 'themeFontBodySelect'].forEach(id => {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.addEventListener('input', renderThemeLivePreview);
+  node.addEventListener('change', () => {
+    if (id === 'themeCardSurfaceSelect') {
+      const surf = node.value;
+      const defaultHex = surf === 'light' ? '#ffffff' : '#1e293b';
+      document.getElementById('themeCardBgPicker').value = defaultHex;
+      document.getElementById('themeCardBgHex').value = defaultHex;
+    }
+    renderThemeLivePreview();
+  });
+});
+
+document.getElementById('themeViewActiveBtn').addEventListener('click', () => {
+  activeThemeListTab = 'active';
+  renderThemesTable();
+});
+document.getElementById('themeViewArchivedBtn').addEventListener('click', () => {
+  activeThemeListTab = 'archived';
+  renderThemesTable();
+});
+
+document.getElementById('themeBuilderForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('themeEditId').value.trim();
+  const editVer = document.getElementById('themeEditVersion').value.trim();
+  const applyAllRooms = document.getElementById('themeApplyAllRoomsCheck').checked;
+  const roomIds = applyAllRooms
+    ? []
+    : [...document.querySelectorAll('#themeRoomChecklistWrap input[data-theme-room-check]:checked')].map(i => i.value);
+
+  const bannerBg = document.getElementById('themeBannerHex').value.trim();
+  const pageBg = document.getElementById('themePageBgHex').value.trim();
+  const payload = {
+    name: document.getElementById('themeNameInput').value.trim(),
+    customBadge: document.getElementById('themeCustomBadgeInput').value.trim(),
+    startDate: document.getElementById('themeStartDateInput').value,
+    endDate: document.getElementById('themeEndDateInput').value,
+    applyAllRooms,
+    roomIds,
+    overrideAgeBanner: document.getElementById('themeOverrideBannerCheck').checked,
+    bannerBg,
+    bannerText: pickAutoTextColor(bannerBg),
+    accentColor: document.getElementById('themeAccentHex').value.trim(),
+    cardSurface: document.getElementById('themeCardSurfaceSelect').value,
+    cardBg: document.getElementById('themeCardBgHex').value.trim(),
+    cardOpacity: Number(document.getElementById('themeCardOpacityInput').value || 84) / 100,
+    pageBg,
+    bgOverlayColor: pageBg,
+    bgOverlayOpacity: Number(document.getElementById('themeOverlayOpacityInput').value || 45) / 100,
+    fontHeading: document.getElementById('themeFontHeadingSelect').value,
+    fontBody: document.getElementById('themeFontBodySelect').value,
+    bgImageFilename: currentThemeBgFilename,
+    extractedPalette: currentThemeExtractedPalette
+  };
+  if (editId && editVer) payload.version = Number(editVer);
+
+  const url = editId ? `/api/themes/${editId}` : '/api/themes';
+  const method = editId ? 'PATCH' : 'POST';
+  const res = await apiFetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not save room theme.', { isError: true });
+    return;
+  }
+  resetThemeForm();
+  lastStateEtag = null;
+  await fetchServerState(true);
+  await fetchThemesDetailed();
+  const overlapNote = (data.overlaps && data.overlaps.length)
+    ? ` Note: overlaps "${data.overlaps[0].name}" on shared room(s).`
+    : '';
+  showAdminToast(`${editId ? 'Updated' : 'Created'} theme "${data.theme.name}".${overlapNote}`);
+});
+
+document.getElementById('adminThemesBody').addEventListener('click', async (e) => {
+  const editBtn = e.target.closest('[data-theme-edit]');
+  if (editBtn) {
+    const t = themesList.find(item => item.id === Number(editBtn.getAttribute('data-theme-edit')));
+    if (t) populateThemeFormForEdit(t, false);
+    return;
+  }
+  const dupBtn = e.target.closest('[data-theme-dup]');
+  if (dupBtn) {
+    const t = themesList.find(item => item.id === Number(dupBtn.getAttribute('data-theme-dup')));
+    if (t) populateThemeFormForEdit(t, true);
+    return;
+  }
+  const archBtn = e.target.closest('[data-theme-archive]');
+  if (archBtn) {
+    openArchiveThemeModal(Number(archBtn.getAttribute('data-theme-archive')));
+    return;
+  }
+  const unarchBtn = e.target.closest('[data-theme-unarchive]');
+  if (unarchBtn) {
+    openUnarchiveThemeModal(Number(unarchBtn.getAttribute('data-theme-unarchive')));
+    return;
+  }
+  const delBtn = e.target.closest('[data-theme-delete]');
+  if (delBtn) {
+    const tid = Number(delBtn.getAttribute('data-theme-delete'));
+    const t = themesList.find(item => item.id === tid);
+    if (!t) return;
+    if (!window.confirm(`Permanently delete theme "${t.name}"?`)) return;
+    const res = await apiFetch(`/api/themes/${tid}`, { method: 'DELETE' });
+    if (res.status === 401) { handleAuthExpired(); return; }
+    if (!res.ok) { showAdminToast('Could not delete theme.', { isError: true }); return; }
+    lastStateEtag = null;
+    await fetchServerState(true);
+    await fetchThemesDetailed();
+    showAdminToast(`Deleted theme "${t.name}".`);
+  }
+});
+
+document.getElementById('closeArchiveThemeModalBtn').addEventListener('click', () => document.getElementById('archiveThemeModal').classList.add('hidden'));
+document.getElementById('cancelArchiveThemeModalBtn').addEventListener('click', () => document.getElementById('archiveThemeModal').classList.add('hidden'));
+document.getElementById('archiveThemeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeArchiveThemeId) return;
+  const errEl = document.getElementById('archiveThemeError');
+  errEl.classList.add('hidden');
+  const prevTheme = themesList.find(t => t.id === activeArchiveThemeId);
+  const endDateVal = document.getElementById('archiveThemeEndDateInput').value || getChurchTodayStr();
+  const res = await apiFetch(`/api/themes/${activeArchiveThemeId}/archive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endDate: endDateVal })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not archive theme.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  const archivedId = activeArchiveThemeId;
+  document.getElementById('archiveThemeModal').classList.add('hidden');
+  activeArchiveThemeId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  await fetchThemesDetailed();
+  showAdminToast(`Archived theme "${data.theme.name}" (ended ${data.theme.endDate}).`, {
+    onUndo: prevTheme ? async () => {
+      const undoRes = await apiFetch(`/api/themes/${archivedId}/unarchive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startDate: prevTheme.startDate, endDate: prevTheme.endDate })
+      });
+      if (undoRes.ok) {
+        lastStateEtag = null;
+        await fetchServerState(true);
+        await fetchThemesDetailed();
+      }
+    } : null
+  });
+});
+
+document.getElementById('closeUnarchiveThemeModalBtn').addEventListener('click', () => document.getElementById('unarchiveThemeModal').classList.add('hidden'));
+document.getElementById('cancelUnarchiveThemeModalBtn').addEventListener('click', () => document.getElementById('unarchiveThemeModal').classList.add('hidden'));
+document.getElementById('unarchiveThemeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeUnarchiveThemeId) return;
+  const errEl = document.getElementById('unarchiveThemeError');
+  errEl.classList.add('hidden');
+  const startDate = document.getElementById('unarchiveThemeStartInput').value;
+  const endDate = document.getElementById('unarchiveThemeEndInput').value;
+  const res = await apiFetch(`/api/themes/${activeUnarchiveThemeId}/unarchive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ startDate, endDate })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    errEl.textContent = data.error || 'Could not restore theme.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  document.getElementById('unarchiveThemeModal').classList.add('hidden');
+  activeUnarchiveThemeId = null;
+  lastStateEtag = null;
+  await fetchServerState(true);
+  await fetchThemesDetailed();
+  showAdminToast(`Restored theme "${data.theme.name}" (${startDate} – ${endDate}).`);
+});
 
 (async function init() {
   setupNoAutofillGuards();

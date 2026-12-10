@@ -90,11 +90,14 @@ def load_config(overrides=None):
         "SMTP_USE_SSL": _parse_bool(os.environ.get("SMTP_USE_SSL"), default=False),
         "SMTP_TIMEOUT_SECONDS": int(os.environ.get("SMTP_TIMEOUT_SECONDS", "10")),
         "DATA_DIR": data_dir,
+        "THEME_ASSETS_DIR": data_dir / "theme_assets",
         "DB_PATH": db_path,
         "LEGACY_JSON_PATH": legacy_json_path,
         "CHURCH_TIMEZONE": os.environ.get("CHURCH_TIMEZONE", "America/Chicago"),
         "BUILD_ID": os.environ.get("BUILD_ID", "v1.0.1"),
-        "MAX_CONTENT_LENGTH": 5 * 1024 * 1024,
+        "MAX_CONTENT_LENGTH": 10 * 1024 * 1024,
+        "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", "").strip(),
+        "GEMINI_THEME_MODEL": os.environ.get("GEMINI_THEME_MODEL", "gemini-4-hydrogen").strip(),
     }
 
     if overrides:
@@ -103,6 +106,14 @@ def load_config(overrides=None):
             config["INITIAL_ADMIN_PASSWORD"] = overrides["ADMIN_PASSWORD"]
         if "DB_PATH" in overrides:
             config["DB_PATH"] = Path(overrides["DB_PATH"])
+            if "THEME_ASSETS_DIR" not in overrides and "DATA_DIR" not in overrides:
+                config["THEME_ASSETS_DIR"] = config["DB_PATH"].parent / "theme_assets"
+        if "DATA_DIR" in overrides:
+            config["DATA_DIR"] = Path(overrides["DATA_DIR"])
+            if "THEME_ASSETS_DIR" not in overrides:
+                config["THEME_ASSETS_DIR"] = config["DATA_DIR"] / "theme_assets"
+        if "THEME_ASSETS_DIR" in overrides:
+            config["THEME_ASSETS_DIR"] = Path(overrides["THEME_ASSETS_DIR"])
         if "LEGACY_JSON_PATH" in overrides and overrides["LEGACY_JSON_PATH"] is not None:
             config["LEGACY_JSON_PATH"] = Path(overrides["LEGACY_JSON_PATH"])
         if "APP_ENV" in overrides:

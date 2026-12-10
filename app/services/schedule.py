@@ -326,6 +326,10 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
     state_version = get_state_version(conn)
     settings = get_settings_dict(conn, default_tz=default_tz)
 
+    from app.services.themes import FONT_PRESETS, list_themes_with_rooms
+
+    themes = list_themes_with_rooms(conn, today_str=today_str, status="all")
+
     return {
         "stateVersion": state_version,
         "buildId": build_id,
@@ -337,4 +341,6 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
         "rooms": rooms,
         "roomsMap": rooms_map,
         "scheduleList": classes,
+        "themes": themes,
+        "fontPresets": FONT_PRESETS,
     }

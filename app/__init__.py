@@ -13,6 +13,7 @@ from app.routes.imports import imports_bp
 from app.routes.rooms import rooms_bp
 from app.routes.settings import settings_bp
 from app.routes.state import state_bp
+from app.routes.themes import themes_bp
 from app.routes.users import users_bp
 from app.security import apply_security_headers
 from app.services.users import bootstrap_initial_admin
@@ -66,6 +67,7 @@ def create_app(test_config=None) -> Flask:
     app.register_blueprint(rooms_bp)
     app.register_blueprint(classes_bp)
     app.register_blueprint(settings_bp)
+    app.register_blueprint(themes_bp)
 
     @app.route("/")
     def index():
