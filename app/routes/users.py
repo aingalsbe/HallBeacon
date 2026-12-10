@@ -6,7 +6,7 @@ from app.db import get_db, utc_now_iso, write_transaction
 from app.routes.auth import require_super_admin
 from app.security import get_user_lockout_map, unlock_user_account
 from app.services.audit import log_audit
-from app.services.mailer import EmailDeliveryError, is_smtp_configured, send_recovery_email
+from app.services.mailer import EmailDeliveryError, get_email_provider, is_smtp_configured, send_recovery_email
 from app.services.users import (
     VALID_ROLES,
     create_password_reset_token,
@@ -29,10 +29,12 @@ def list_users():
         "SELECT * FROM users ORDER BY CASE role WHEN 'super_admin' THEN 0 ELSE 1 END, username ASC"
     ).fetchall()
     lockouts = get_user_lockout_map(db)
+    provider = get_email_provider(current_app.config)
     return jsonify(
         {
             "users": [serialize_user(r, lockouts.get(r["username"].lower())) for r in rows],
-            "smtpConfigured": is_smtp_configured(current_app.config),
+            "smtpConfigured": provider is not None,
+            "emailProvider": provider,
             "resetTtlMinutes": int(current_app.config.get("PASSWORD_RESET_TTL_MINUTES", 60)),
         }
     )

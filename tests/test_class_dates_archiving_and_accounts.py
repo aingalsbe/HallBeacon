@@ -500,3 +500,116 @@ def test_single_use_recovery_link_smtp_delivery_and_session_invalidation(tmp_pat
     new_headers = {"X-CSRF-Token": comp_data["csrfToken"]}
     assert justin_device2.patch("/api/rooms/101", json={"note": "Recovered!"}, headers=new_headers).status_code == 200
 
+
+def test_resend_http_email_api_delivery_and_error_fallback(tmp_path, monkeypatch):
+    import json as _json
+    import urllib.error as _urllib_error
+
+    captured = []
+
+    class FakeResp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b'{"id":"re_test_123"}'
+
+    def fake_urlopen(req, timeout=10):
+        captured.append(
+            {
+                "url": req.full_url,
+                "method": req.get_method(),
+                "headers": dict(req.header_items()),
+                "body": _json.loads(req.data.decode("utf-8")),
+                "timeout": timeout,
+            }
+        )
+        return FakeResp()
+
+    monkeypatch.setattr("app.services.mailer.urllib.request.urlopen", fake_urlopen)
+
+    app = create_app(
+        {
+            "TESTING": True,
+            "DB_PATH": tmp_path / "resend.db",
+            "LEGACY_JSON_PATH": tmp_path / "none.json",
+            "INITIAL_ADMIN_USERNAME": "admin",
+            "INITIAL_ADMIN_PASSWORD": "SuperAdminPassword1!",
+            "SECRET_KEY": "resend-test-secret-key-at-least-32-bytes!",
+            "APP_BASE_URL": "https://lbcsigns.hipfog.com",
+            "RESEND_API_KEY": "re_test_fake_key",
+            "EMAIL_FROM": "noreply@hipfog.com",
+            "EMAIL_FROM_NAME": "LBC Classroom Signs",
+        }
+    )
+
+    c = app.test_client()
+    headers = _auth_headers(c, "admin", "SuperAdminPassword1!")
+
+    # GET /api/users reports Resend ready
+    users_res = c.get("/api/users", headers=headers).get_json()
+    assert users_res["smtpConfigured"] is True
+    assert users_res["emailProvider"] == "resend"
+
+    # Create staff account & send recovery link via Resend
+    create_res = c.post(
+        "/api/users",
+        json={
+            "username": "sarah",
+            "displayName": "Sarah Miller",
+            "email": "sarah@church.org",
+            "password": "SarahTempPassword1!",
+            "role": "admin",
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    sarah_id = create_res.get_json()["user"]["id"]
+
+    link_res = c.post(
+        f"/api/users/{sarah_id}/reset-link",
+        json={"sendEmail": True},
+        headers=headers,
+    )
+    assert link_res.status_code == 200
+    link_data = link_res.get_json()
+    assert link_data["emailSent"] is True
+    assert link_data["recipientEmail"] == "sarah@church.org"
+    assert len(captured) == 1
+    req = captured[0]
+    assert req["url"] == "https://api.resend.com/emails"
+    assert req["headers"]["Authorization"] == "Bearer re_test_fake_key"
+    assert req["headers"]["User-agent"] == "LBCClassroomSigns/1.1"
+    assert req["body"]["from"] == "LBC Classroom Signs <noreply@hipfog.com>"
+    assert req["body"]["to"] == ["sarah@church.org"]
+    assert link_data["resetUrl"] in req["body"]["text"]
+    assert link_data["resetUrl"] in req["body"]["html"]
+
+    # If Resend rejects with HTTP 403/422, endpoint still returns copyable recovery link + clear error
+    def failing_urlopen(req, timeout=10):
+        raise _urllib_error.HTTPError(
+            req.full_url,
+            403,
+            "Forbidden",
+            {},
+            BytesIO(b'{"message":"Domain is not verified"}'),
+        )
+
+    monkeypatch.setattr("app.services.mailer.urllib.request.urlopen", failing_urlopen)
+    link_res2 = c.post(
+        f"/api/users/{sarah_id}/reset-link",
+        json={"sendEmail": True},
+        headers=headers,
+    )
+    assert link_res2.status_code == 200
+    d2 = link_res2.get_json()
+    assert d2["emailSent"] is False
+    assert "Domain is not verified" in d2["emailError"]
+    assert d2["resetUrl"].startswith("https://lbcsigns.hipfog.com/?reset=")
+
+

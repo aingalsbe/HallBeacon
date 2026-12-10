@@ -1,18 +1,143 @@
 from email.message import EmailMessage
 from email.utils import formataddr
 import html
+import json
 import smtplib
 import ssl
+import urllib.error
+import urllib.request
 
 
 class EmailDeliveryError(RuntimeError):
-    """Raised when sending an email via SMTP fails."""
+    """Raised when sending an email via Resend or SMTP fails."""
+
+
+def _resolve_sender(config: dict) -> tuple[str, str]:
+    from_email = str(
+        config.get("EMAIL_FROM")
+        or config.get("SMTP_FROM_EMAIL")
+        or config.get("SMTP_USERNAME")
+        or ""
+    ).strip()
+    from_name = str(
+        config.get("EMAIL_FROM_NAME")
+        or config.get("SMTP_FROM_NAME")
+        or "LBC Classroom Signs"
+    ).strip()
+    return from_name, from_email
+
+
+def get_email_provider(config: dict) -> str | None:
+    """Return active email provider ('resend' or 'smtp') or None if unconfigured."""
+    _, from_email = _resolve_sender(config)
+    if str(config.get("RESEND_API_KEY") or "").strip() and from_email:
+        return "resend"
+    if str(config.get("SMTP_HOST") or "").strip() and from_email:
+        return "smtp"
+    return None
 
 
 def is_smtp_configured(config: dict) -> bool:
-    host = str(config.get("SMTP_HOST") or "").strip()
-    sender = str(config.get("SMTP_FROM_EMAIL") or config.get("SMTP_USERNAME") or "").strip()
-    return bool(host and sender)
+    """Backward-compatible helper returning True when either Resend or SMTP is configured."""
+    return get_email_provider(config) is not None
+
+
+def _send_via_resend(
+    config: dict,
+    *,
+    from_header: str,
+    to_email: str,
+    subject: str,
+    plain_body: str,
+    html_body: str,
+) -> None:
+    api_key = str(config.get("RESEND_API_KEY") or "").strip()
+    api_url = str(config.get("RESEND_API_URL") or "https://api.resend.com/emails").strip()
+    timeout = int(config.get("SMTP_TIMEOUT_SECONDS", 10))
+
+    payload = json.dumps(
+        {
+            "from": from_header,
+            "to": [to_email],
+            "subject": subject,
+            "html": html_body,
+            "text": plain_body,
+        }
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        api_url,
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "LBCClassroomSigns/1.1",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if status < 200 or status >= 300:
+                raise EmailDeliveryError(f"Resend API returned HTTP {status}.")
+    except urllib.error.HTTPError as exc:
+        err_msg = exc.reason
+        try:
+            body = exc.read().decode("utf-8", errors="replace")
+            parsed = json.loads(body)
+            if isinstance(parsed, dict) and parsed.get("message"):
+                err_msg = str(parsed["message"])
+        except Exception:
+            pass
+        raise EmailDeliveryError(f"Resend API error ({exc.code}): {err_msg}") from exc
+    except Exception as exc:
+        raise EmailDeliveryError(f"Resend delivery failed: {exc}") from exc
+
+
+def _send_via_smtp(
+    config: dict,
+    *,
+    from_header: str,
+    to_email: str,
+    subject: str,
+    plain_body: str,
+    html_body: str,
+) -> None:
+    host = str(config["SMTP_HOST"]).strip()
+    port = int(config.get("SMTP_PORT", 587))
+    smtp_user = str(config.get("SMTP_USERNAME") or "").strip()
+    smtp_password = str(config.get("SMTP_PASSWORD") or "")
+    use_ssl = bool(config.get("SMTP_USE_SSL", False))
+    use_tls = bool(config.get("SMTP_USE_TLS", True)) and not use_ssl
+    timeout = int(config.get("SMTP_TIMEOUT_SECONDS", 10))
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = from_header
+    msg["To"] = to_email
+    msg.set_content(plain_body)
+    msg.add_alternative(html_body, subtype="html")
+
+    ssl_context = ssl.create_default_context()
+    try:
+        if use_ssl:
+            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl_context) as smtp:
+                if smtp_user:
+                    smtp.login(smtp_user, smtp_password)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=timeout) as smtp:
+                smtp.ehlo()
+                if use_tls:
+                    smtp.starttls(context=ssl_context)
+                    smtp.ehlo()
+                if smtp_user:
+                    smtp.login(smtp_user, smtp_password)
+                smtp.send_message(msg)
+    except Exception as exc:
+        raise EmailDeliveryError(f"SMTP delivery failed: {exc}") from exc
 
 
 def send_recovery_email(
@@ -24,25 +149,15 @@ def send_recovery_email(
     reset_url: str,
     expires_minutes: int = 60,
 ) -> None:
-    if not is_smtp_configured(config):
-        raise EmailDeliveryError("SMTP is not configured on the server.")
+    provider = get_email_provider(config)
+    if not provider:
+        raise EmailDeliveryError("Email delivery is not configured on the server.")
     if not to_email or "@" not in to_email:
         raise EmailDeliveryError("Recipient email address is invalid.")
 
-    host = str(config["SMTP_HOST"]).strip()
-    port = int(config.get("SMTP_PORT", 587))
-    smtp_user = str(config.get("SMTP_USERNAME") or "").strip()
-    smtp_password = str(config.get("SMTP_PASSWORD") or "")
-    from_email = str(config.get("SMTP_FROM_EMAIL") or smtp_user).strip()
-    from_name = str(config.get("SMTP_FROM_NAME") or "LBC Classroom Signs").strip()
-    use_ssl = bool(config.get("SMTP_USE_SSL", False))
-    use_tls = bool(config.get("SMTP_USE_TLS", True)) and not use_ssl
-    timeout = int(config.get("SMTP_TIMEOUT_SECONDS", 10))
-
-    msg = EmailMessage()
-    msg["Subject"] = "Password Recovery — LBC Classroom Signs"
-    msg["From"] = formataddr((from_name, from_email)) if from_name else from_email
-    msg["To"] = to_email
+    from_name, from_email = _resolve_sender(config)
+    from_header = formataddr((from_name, from_email)) if from_name else from_email
+    subject = "Password Recovery — LBC Classroom Signs"
 
     plain_body = (
         f"Hello {display_name},\n\n"
@@ -53,7 +168,6 @@ def send_recovery_email(
         f"This link can only be used once. If you did not expect this message, please contact your "
         f"church systems administrator.\n"
     )
-    msg.set_content(plain_body)
 
     safe_name = html.escape(display_name)
     safe_username = html.escape(username)
@@ -79,23 +193,22 @@ def send_recovery_email(
   </div>
 </body>
 </html>"""
-    msg.add_alternative(html_body, subtype="html")
 
-    ssl_context = ssl.create_default_context()
-    try:
-        if use_ssl:
-            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl_context) as smtp:
-                if smtp_user:
-                    smtp.login(smtp_user, smtp_password)
-                smtp.send_message(msg)
-        else:
-            with smtplib.SMTP(host, port, timeout=timeout) as smtp:
-                smtp.ehlo()
-                if use_tls:
-                    smtp.starttls(context=ssl_context)
-                    smtp.ehlo()
-                if smtp_user:
-                    smtp.login(smtp_user, smtp_password)
-                smtp.send_message(msg)
-    except Exception as exc:
-        raise EmailDeliveryError(f"SMTP delivery failed: {exc}") from exc
+    if provider == "resend":
+        _send_via_resend(
+            config,
+            from_header=from_header,
+            to_email=to_email,
+            subject=subject,
+            plain_body=plain_body,
+            html_body=html_body,
+        )
+    else:
+        _send_via_smtp(
+            config,
+            from_header=from_header,
+            to_email=to_email,
+            subject=subject,
+            plain_body=plain_body,
+            html_body=html_body,
+        )

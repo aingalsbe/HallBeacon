@@ -1202,6 +1202,7 @@ let activeResetToken = null;
 let pendingDeleteAgeGroupId = null;
 let adminUsersCache = [];
 let smtpConfigured = false;
+let emailProvider = null;
 let resetTtlMinutes = 60;
 let lastCreatedUserHandoff = '';
 let createEndDateManuallyEdited = false;
@@ -1706,10 +1707,11 @@ function openRecoveryLinkModal(userId) {
   const sendLabel = document.getElementById('recoverySendEmailLabel');
   if (smtpConfigured) {
     sendCheck.checked = Boolean(u.email);
-    sendLabel.textContent = 'Send one-time recovery link via SMTP email';
+    const viaLabel = emailProvider === 'resend' ? 'Resend email' : 'SMTP email';
+    sendLabel.textContent = `Send one-time recovery link via ${viaLabel}`;
   } else {
     sendCheck.checked = false;
-    sendLabel.textContent = 'Send via SMTP email (not configured in .env — link will be copyable)';
+    sendLabel.textContent = 'Send via email (not configured in .env — link will be copyable)';
   }
 
   document.getElementById('recoverySubmitBtn').textContent = u.isLockedOut
@@ -2161,12 +2163,15 @@ async function fetchAdminUsers() {
     if (!res.ok) return;
     const data = await res.json();
     smtpConfigured = Boolean(data.smtpConfigured);
+    emailProvider = data.emailProvider || null;
     resetTtlMinutes = Number(data.resetTtlMinutes || 60);
     const smtpBadge = document.getElementById('smtpStatusBadge');
     if (smtpBadge) {
-      smtpBadge.textContent = smtpConfigured
-        ? 'SMTP Email: Ready'
-        : 'SMTP Not Configured · Copyable Links Only';
+      if (smtpConfigured) {
+        smtpBadge.textContent = emailProvider === 'resend' ? 'Email: Resend Ready' : 'Email: SMTP Ready';
+      } else {
+        smtpBadge.textContent = 'Email Not Configured · Copyable Links Only';
+      }
       smtpBadge.className = smtpConfigured
         ? 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
         : 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/15 text-amber-300 border-amber-500/30';
