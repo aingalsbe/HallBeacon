@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -291,6 +291,47 @@ def _apply_migration_v5(conn: sqlite3.Connection):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_rooms_room ON theme_rooms(room_id)")
 
 
+def _apply_migration_v6(conn: sqlite3.Connection):
+    _ensure_column(conn, "themes", "replace_church_logo", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS theme_assets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            theme_id INTEGER NOT NULL REFERENCES themes(id) ON DELETE CASCADE,
+            slot TEXT NOT NULL DEFAULT 'background',
+            label TEXT NOT NULL DEFAULT 'Background',
+            filename TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_assets_theme ON theme_assets(theme_id, sort_order)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_theme_assets_filename ON theme_assets(filename)")
+
+    # Migrate any existing single bg_image_filename into theme_assets
+    now = utc_now_iso()
+    rows = conn.execute(
+        """
+        SELECT id, bg_image_filename FROM themes
+        WHERE bg_image_filename IS NOT NULL AND TRIM(bg_image_filename) != ''
+        """
+    ).fetchall()
+    for row in rows:
+        exists = conn.execute(
+            "SELECT 1 FROM theme_assets WHERE theme_id = ? AND filename = ? LIMIT 1",
+            (row["id"], row["bg_image_filename"]),
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                """
+                INSERT INTO theme_assets (theme_id, slot, label, filename, sort_order, created_at)
+                VALUES (?, 'background', 'Background', ?, 0, ?)
+                """,
+                (row["id"], row["bg_image_filename"], now),
+            )
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -479,6 +520,10 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                 version = 4
             if version < 5:
                 _apply_migration_v5(conn)
+                conn.execute("PRAGMA user_version = 5;")
+                version = 5
+            if version < 6:
+                _apply_migration_v6(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()

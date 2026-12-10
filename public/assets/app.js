@@ -22,10 +22,26 @@ let fontPresets = [
   { id: 'classic', label: 'Classic Serif (Merriweather)', stack: '"LBC Merriweather", Georgia, "Times New Roman", serif' },
   { id: 'handcrafted', label: 'Handcrafted Display (Caveat)', stack: '"LBC Caveat", "Brush Script MT", cursive' }
 ];
+let graphicSlots = [
+  { id: 'background', label: 'Background', defaultLabel: 'Background', hint: 'Full-bleed canvas behind class cards' },
+  { id: 'logo', label: 'Event Logo', defaultLabel: 'Event Logo', hint: 'Lower-left footer alongside or replacing church logo' },
+  { id: 'banner', label: 'Banner Header Art', defaultLabel: 'Banner Header Art', hint: 'Subtle artwork inside top room banner' },
+  { id: 'corner', label: 'Corner Accent', defaultLabel: 'Corner Accent', hint: 'Decorative graphic in lower-right corner' },
+  { id: 'custom', label: 'Custom Graphic', defaultLabel: 'Custom Graphic', hint: 'Saved in theme gallery for color extraction / reference' }
+];
+const DEFAULT_OVERNIGHT_DAYS = {
+  Sunday: { enabled: true, start: '21:00', end: '08:00' },
+  Monday: { enabled: true, start: '21:00', end: '08:00' },
+  Tuesday: { enabled: true, start: '21:00', end: '08:00' },
+  Wednesday: { enabled: true, start: '21:00', end: '08:00' },
+  Thursday: { enabled: true, start: '21:00', end: '08:00' },
+  Friday: { enabled: true, start: '21:00', end: '09:00' },
+  Saturday: { enabled: true, start: '21:00', end: '07:30' }
+};
 let starterThemePresets = [];
 let geminiThemesConfigured = false;
 const STATE_CACHE_KEY = 'lbc_signs_cached_state_v1';
-let appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true };
+let appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, overnight: null };
 let lastStateEtag = null;
 let knownBuildId = null;
 let serverClockOffsetMs = 0;
@@ -34,6 +50,7 @@ let lastSyncedAt = null;
 let requestedUrlRoom = new URLSearchParams(window.location.search).get('room');
 let isUrlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
 let isKioskMode = false;
+let isOvernightBlackoutRendered = false;
 let lastRenderedBannerBg = '#1e293b';
 
 let useLiveClock = false;
@@ -169,7 +186,7 @@ function applyStatePayload(data, fromCache = false) {
       serverClockOffsetMs = parsedServer - Date.now();
     }
   }
-  appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, ...(data.settings || {}) };
+  appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, overnight: null, ...(data.settings || {}) };
   ageGroups = data.ageGroups || [];
   ageGroupsMap = data.ageGroupsMap || {};
   roomsList = data.rooms || [];
@@ -177,6 +194,7 @@ function applyStatePayload(data, fromCache = false) {
   scheduleList = data.scheduleList || [];
   themesList = data.themes || [];
   if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
+  if (Array.isArray(data.graphicSlots) && data.graphicSlots.length) graphicSlots = data.graphicSlots;
   if (!fromCache) {
     isOffline = false;
     lastSyncedAt = Date.now();
@@ -489,31 +507,106 @@ function formatClassDateRange(item) {
   return startTxt ? `${startTxt} – ${endTxt}` : endTxt;
 }
 
+function getLiveChurchDayAndTime() {
+  const correctedNow = new Date(Date.now() + serverClockOffsetMs);
+  const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(correctedNow);
+    const weekday = (parts.find(p => p.type === 'weekday') || {}).value || DAYS_OF_WEEK[correctedNow.getDay()];
+    let hour = (parts.find(p => p.type === 'hour') || {}).value || '00';
+    if (hour === '24') hour = '00';
+    const minute = (parts.find(p => p.type === 'minute') || {}).value || '00';
+    return { day: weekday, time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}` };
+  } catch (err) {
+    return {
+      day: DAYS_OF_WEEK[correctedNow.getDay()],
+      time: `${String(correctedNow.getHours()).padStart(2, '0')}:${String(correctedNow.getMinutes()).padStart(2, '0')}`
+    };
+  }
+}
+
+function getOvernightConfig() {
+  const raw = (appSettings && appSettings.overnight) || {};
+  const days = {};
+  DAYS_OF_WEEK.forEach(d => {
+    const def = DEFAULT_OVERNIGHT_DAYS[d];
+    const entry = (raw.days && raw.days[d]) || {};
+    days[d] = {
+      enabled: entry.enabled !== undefined ? Boolean(entry.enabled) : def.enabled,
+      start: entry.start || def.start,
+      end: entry.end || def.end
+    };
+  });
+  return {
+    enabled: Boolean(raw.enabled),
+    overrideMode: raw.overrideMode || 'auto',
+    overrideUntil: raw.overrideUntil || null,
+    days
+  };
+}
+
+function isOvernightBlackoutActive(overnightCfg, dayName, hhmm, nowMs = Date.now() + serverClockOffsetMs) {
+  const cfg = overnightCfg || getOvernightConfig();
+  const mode = cfg.overrideMode || 'auto';
+  let overrideActive = mode === 'force_awake' || mode === 'force_blackout';
+  if (overrideActive && cfg.overrideUntil) {
+    const untilMs = Date.parse(cfg.overrideUntil);
+    if (!Number.isNaN(untilMs) && nowMs >= untilMs) {
+      overrideActive = false;
+    }
+  }
+  if (overrideActive) {
+    return {
+      active: mode === 'force_blackout',
+      reason: mode === 'force_blackout' ? 'override_blackout' : 'override_awake'
+    };
+  }
+  if (!cfg.enabled) {
+    return { active: false, reason: 'disabled' };
+  }
+  const idx = DAYS_OF_WEEK.indexOf(dayName);
+  if (idx < 0 || !hhmm) {
+    return { active: false, reason: 'invalid_time' };
+  }
+  const todayRule = cfg.days && cfg.days[dayName];
+  if (todayRule && todayRule.enabled) {
+    const s = todayRule.start;
+    const e = todayRule.end;
+    if (s === e) return { active: true, reason: 'schedule_all_day' };
+    if (s < e && hhmm >= s && hhmm < e) return { active: true, reason: 'schedule_same_day' };
+    if (s > e && hhmm >= s) return { active: true, reason: 'schedule_tonight' };
+  }
+  const prevDay = DAYS_OF_WEEK[(idx + 6) % 7];
+  const prevRule = cfg.days && cfg.days[prevDay];
+  if (prevRule && prevRule.enabled) {
+    const ps = prevRule.start;
+    const pe = prevRule.end;
+    if (ps > pe && hhmm < pe) return { active: true, reason: 'schedule_overnight_wrap' };
+  }
+  return { active: false, reason: 'awake' };
+}
+
+function formatOvernightWindowLabel(dayName, enabled, start, end) {
+  if (!enabled) return 'Disabled (stays awake)';
+  const idx = DAYS_OF_WEEK.indexOf(dayName);
+  const shortDay = dayName.slice(0, 3);
+  const nextShort = DAYS_OF_WEEK[(idx + 1) % 7].slice(0, 3);
+  if (start === end) return `${shortDay} all day (24 hrs)`;
+  if (start > end) return `${shortDay} ${formatTime12h(start)} → ${nextShort} ${formatTime12h(end)}`;
+  return `${shortDay} ${formatTime12h(start)} – ${formatTime12h(end)}`;
+}
+
 function getActiveDayAndTime() {
   const activeDate = getChurchTodayStr();
   if (useLiveClock) {
-    const correctedNow = new Date(Date.now() + serverClockOffsetMs);
-    const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
-    try {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        weekday: 'long',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23'
-      }).formatToParts(correctedNow);
-      const weekday = (parts.find(p => p.type === 'weekday') || {}).value || DAYS_OF_WEEK[correctedNow.getDay()];
-      let hour = (parts.find(p => p.type === 'hour') || {}).value || '00';
-      if (hour === '24') hour = '00';
-      const minute = (parts.find(p => p.type === 'minute') || {}).value || '00';
-      return { day: weekday, time: `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`, date: activeDate };
-    } catch (err) {
-      return {
-        day: DAYS_OF_WEEK[correctedNow.getDay()],
-        time: `${String(correctedNow.getHours()).padStart(2, '0')}:${String(correctedNow.getMinutes()).padStart(2, '0')}`,
-        date: activeDate
-      };
-    }
+    const live = getLiveChurchDayAndTime();
+    return { day: live.day, time: live.time, date: activeDate };
   }
   return {
     day: document.getElementById('daySelect').value,
@@ -676,11 +769,47 @@ function applyDisplayTheme(activeRoomTheme = null) {
     if (displayFooter) {
       displayFooter.style.color = isLightCanvas ? '#475569' : '#cbd5e1';
     }
+    const showLogo = appSettings.showLogo !== false;
+    const hasEventLogo = Boolean(activeRoomTheme.logoImageUrl);
+    const hideChurchLogo = !showLogo || (hasEventLogo && Boolean(activeRoomTheme.replaceChurchLogo));
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) {
       const desiredSrc = isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
       if (displayLogo.getAttribute('src') !== desiredSrc) {
         displayLogo.setAttribute('src', desiredSrc);
+      }
+      displayLogo.classList.toggle('hidden', hideChurchLogo);
+    }
+    const eventLogoEl = document.getElementById('themeEventLogo');
+    if (eventLogoEl) {
+      if (hasEventLogo) {
+        eventLogoEl.setAttribute('src', activeRoomTheme.logoImageUrl);
+        eventLogoEl.setAttribute('alt', activeRoomTheme.name || 'Event Logo');
+        eventLogoEl.classList.remove('hidden');
+      } else {
+        eventLogoEl.classList.add('hidden');
+        eventLogoEl.removeAttribute('src');
+      }
+    }
+    const bannerArtEl = document.getElementById('bannerBgArt');
+    if (bannerArtEl) {
+      if (activeRoomTheme.bannerImageUrl) {
+        bannerArtEl.style.backgroundImage = `url("${activeRoomTheme.bannerImageUrl}")`;
+        bannerArtEl.classList.remove('hidden');
+      } else {
+        bannerArtEl.style.backgroundImage = '';
+        bannerArtEl.classList.add('hidden');
+      }
+    }
+    const cornerEl = document.getElementById('themeCornerGraphic');
+    if (cornerEl) {
+      if (activeRoomTheme.cornerImageUrl) {
+        cornerEl.setAttribute('src', activeRoomTheme.cornerImageUrl);
+        cornerEl.setAttribute('alt', '');
+        cornerEl.classList.remove('hidden');
+      } else {
+        cornerEl.classList.add('hidden');
+        cornerEl.removeAttribute('src');
       }
     }
   } else {
@@ -694,6 +823,21 @@ function applyDisplayTheme(activeRoomTheme = null) {
     if (bgOverlay) {
       bgOverlay.classList.add('hidden');
       bgOverlay.style.backgroundColor = '';
+    }
+    const bannerArtEl = document.getElementById('bannerBgArt');
+    if (bannerArtEl) {
+      bannerArtEl.style.backgroundImage = '';
+      bannerArtEl.classList.add('hidden');
+    }
+    const cornerEl = document.getElementById('themeCornerGraphic');
+    if (cornerEl) {
+      cornerEl.classList.add('hidden');
+      cornerEl.removeAttribute('src');
+    }
+    const eventLogoEl = document.getElementById('themeEventLogo');
+    if (eventLogoEl) {
+      eventLogoEl.classList.add('hidden');
+      eventLogoEl.removeAttribute('src');
     }
     card.style.backgroundColor = '';
     nextCard.style.backgroundColor = '';
@@ -734,12 +878,14 @@ function applyDisplayTheme(activeRoomTheme = null) {
       ? 'text-sm font-medium text-[#5B6270]'
       : 'text-sm font-medium text-slate-400';
 
+    const showLogo = appSettings.showLogo !== false;
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) {
       const desiredSrc = isLight ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
       if (displayLogo.getAttribute('src') !== desiredSrc) {
         displayLogo.setAttribute('src', desiredSrc);
       }
+      displayLogo.classList.toggle('hidden', !showLogo);
     }
   }
 
@@ -759,8 +905,23 @@ function renderDisplay() {
   const showLogo = appSettings.showLogo !== false;
   const logoPlate = document.getElementById('headerLogoPlate');
   if (logoPlate) logoPlate.classList.toggle('hidden', !showLogo);
-  const displayLogo = document.getElementById('displayLogo');
-  if (displayLogo) displayLogo.classList.toggle('hidden', !showLogo);
+
+  const { day, time, date: activeDate } = getActiveDayAndTime();
+  const overnightState = isOvernightBlackoutActive(getOvernightConfig(), day, time);
+  isOvernightBlackoutRendered = Boolean(isKioskMode && overnightState.active);
+  const overnightOverlay = document.getElementById('overnightOverlay');
+  if (overnightOverlay) {
+    overnightOverlay.classList.toggle('hidden', !isOvernightBlackoutRendered);
+  }
+  const simBadge = document.getElementById('overnightSimBadge');
+  if (simBadge) {
+    simBadge.classList.toggle('hidden', isKioskMode || !overnightState.active);
+    if (overnightState.active) {
+      simBadge.textContent = overnightState.reason === 'override_blackout'
+        ? 'Overnight Blackout (Admin Override)'
+        : 'Overnight Blackout';
+    }
+  }
 
   const ipadFrame = document.getElementById('ipadFrame');
   const unknownCard = document.getElementById('unknownRoomCard');
@@ -773,13 +934,13 @@ function renderDisplay() {
     document.getElementById('unknownRoomHeading').textContent = `Room "${requestedUrlRoom}" Not Found`;
     document.getElementById('unknownRoomMessage').textContent =
       `No room with ID "${requestedUrlRoom}" is in the current schedule. This screen will load automatically as soon as it is added.`;
+    updateThemeColorMeta();
     return;
   }
   unknownCard.classList.add('hidden');
   ipadFrame.classList.remove('hidden');
 
   const roomId = document.getElementById('roomSelect').value;
-  const { day, time, date: activeDate } = getActiveDayAndTime();
   const activeRoomTheme = getActiveThemeForRoom(roomId, activeDate);
   applyDisplayTheme(activeRoomTheme);
 
@@ -817,7 +978,7 @@ function renderDisplay() {
   const useLightCard = activeRoomTheme ? (activeRoomTheme.cardSurface === 'light') : isLight;
 
   const bannerEl = document.getElementById('ageBanner');
-  bannerEl.className = 'px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300';
+  bannerEl.className = 'relative overflow-hidden px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300';
   bannerEl.style.backgroundColor = effectiveBannerBg;
   bannerEl.style.color = effectiveBannerText;
   lastRenderedBannerBg = effectiveBannerBg || '#1e293b';
@@ -1153,6 +1314,103 @@ function renderSettingsControls() {
   }
   const logoChk = document.getElementById('showLogoCheck');
   if (logoChk) logoChk.checked = appSettings.showLogo !== false;
+  renderOvernightControls();
+}
+
+function updateOvernightLiveStatusUI() {
+  const badge = document.getElementById('overnightLiveStatusBadge');
+  const info = document.getElementById('overnightOverrideInfo');
+  const resumeBtn = document.getElementById('overnightResumeBtn');
+  if (!badge || !info || !resumeBtn) return;
+
+  const cfg = getOvernightConfig();
+  const live = getLiveChurchDayAndTime();
+  const state = isOvernightBlackoutActive(cfg, live.day, live.time);
+  const overrideActive = state.reason === 'override_awake' || state.reason === 'override_blackout';
+
+  resumeBtn.classList.toggle('hidden', !overrideActive);
+  if (overrideActive) {
+    const untilTxt = cfg.overrideUntil ? `until ${formatTimestampShort(cfg.overrideUntil)}` : 'until cleared';
+    if (state.reason === 'override_awake') {
+      badge.textContent = 'Override: Screens Awake';
+      badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+      info.textContent = `Admin override active — all screens kept awake ${untilTxt}.`;
+    } else {
+      badge.textContent = 'Override: Screens Blanked';
+      badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/20 text-amber-300 border-amber-500/40';
+      info.textContent = `Admin override active — all kiosk screens blanked ${untilTxt}.`;
+    }
+  } else if (!cfg.enabled) {
+    badge.textContent = 'Schedule Off';
+    badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700';
+    info.textContent = 'Overnight schedule is off. Use immediate override anytime to wake or blank screens.';
+  } else if (state.active) {
+    badge.textContent = 'Blackout Active Now';
+    badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-amber-500/20 text-amber-300 border-amber-500/40';
+    info.textContent = `Following weekly schedule (${live.day} ${formatTime12h(live.time)}). Kiosk screens are currently black.`;
+  } else {
+    badge.textContent = 'Screens Awake (Scheduled)';
+    badge.className = 'inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+    info.textContent = `Following weekly schedule (${live.day} ${formatTime12h(live.time)}). Kiosk screens are currently displaying.`;
+  }
+}
+
+function renderOvernightControls() {
+  const cfg = getOvernightConfig();
+  const enabledCheck = document.getElementById('overnightEnabledCheck');
+  if (enabledCheck) enabledCheck.checked = Boolean(cfg.enabled);
+
+  const tbody = document.getElementById('overnightDaysBody');
+  if (tbody) {
+    tbody.replaceChildren();
+    DAYS_OF_WEEK.forEach(day => {
+      const entry = cfg.days[day] || DEFAULT_OVERNIGHT_DAYS[day];
+      const chk = el('input', {
+        type: 'checkbox',
+        'data-overnight-day-enabled': day,
+        className: 'accent-indigo-500'
+      });
+      chk.checked = Boolean(entry.enabled);
+
+      const startInput = el('input', {
+        type: 'time',
+        value: entry.start,
+        'data-overnight-day-start': day,
+        className: 'bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40'
+      });
+      const endInput = el('input', {
+        type: 'time',
+        value: entry.end,
+        'data-overnight-day-end': day,
+        className: 'bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40'
+      });
+      if (!entry.enabled) {
+        startInput.disabled = true;
+        endInput.disabled = true;
+      }
+
+      const windowSpan = el('span', {
+        'data-overnight-day-window': day,
+        className: entry.enabled ? 'text-xs text-slate-300 font-medium' : 'text-xs text-slate-500',
+        text: formatOvernightWindowLabel(day, entry.enabled, entry.start, entry.end)
+      });
+
+      tbody.appendChild(
+        el('tr', { className: 'hover:bg-slate-800/35' }, [
+          el('td', { className: 'px-3 py-2.5 whitespace-nowrap' }, [
+            el('label', { className: 'inline-flex items-center gap-2 font-semibold text-white cursor-pointer' }, [
+              chk,
+              el('span', { text: day })
+            ])
+          ]),
+          el('td', { className: 'px-3 py-2 whitespace-nowrap' }, [startInput]),
+          el('td', { className: 'px-3 py-2 whitespace-nowrap' }, [endInput]),
+          el('td', { className: 'px-3 py-2.5 whitespace-nowrap' }, [windowSpan])
+        ])
+      );
+    });
+  }
+  updateOvernightLiveStatusUI();
 }
 
 function renderAgeGroupPreview() {
@@ -1944,6 +2202,10 @@ function closePasswordModal() {
 function updateThemeColorMeta() {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (!meta) return;
+  if (isOvernightBlackoutRendered) {
+    meta.setAttribute('content', '#000000');
+    return;
+  }
   meta.setAttribute('content', isKioskMode ? (lastRenderedBannerBg || '#1e293b') : '#1e293b');
 }
 
@@ -2597,6 +2859,128 @@ document.getElementById('themeDarkBtn').addEventListener('click', () => saveAppS
 document.getElementById('themeLightBtn').addEventListener('click', () => saveAppSettings({ theme: 'light' }, 'Door Display theme set to Light (warm off-white).'));
 document.getElementById('churchTzSelect').addEventListener('change', (e) => saveAppSettings({ timezone: e.target.value }, `Church timezone set to ${e.target.value}.`));
 document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `Church logo ${e.target.checked ? 'enabled' : 'hidden'} across header & door displays.`));
+
+// Settings: Overnight Screen Schedule & Admin Override
+function refreshOvernightRowUI(day) {
+  const tbody = document.getElementById('overnightDaysBody');
+  if (!tbody) return;
+  const chk = tbody.querySelector(`input[data-overnight-day-enabled="${day}"]`);
+  const startEl = tbody.querySelector(`input[data-overnight-day-start="${day}"]`);
+  const endEl = tbody.querySelector(`input[data-overnight-day-end="${day}"]`);
+  const winEl = tbody.querySelector(`span[data-overnight-day-window="${day}"]`);
+  if (!chk || !startEl || !endEl || !winEl) return;
+  startEl.disabled = !chk.checked;
+  endEl.disabled = !chk.checked;
+  winEl.textContent = formatOvernightWindowLabel(day, chk.checked, startEl.value || '21:00', endEl.value || '08:00');
+  winEl.className = chk.checked ? 'text-xs text-slate-300 font-medium' : 'text-xs text-slate-500';
+}
+
+function collectOvernightDaysFromUI() {
+  const tbody = document.getElementById('overnightDaysBody');
+  const days = {};
+  DAYS_OF_WEEK.forEach(day => {
+    const chk = tbody ? tbody.querySelector(`input[data-overnight-day-enabled="${day}"]`) : null;
+    const startEl = tbody ? tbody.querySelector(`input[data-overnight-day-start="${day}"]`) : null;
+    const endEl = tbody ? tbody.querySelector(`input[data-overnight-day-end="${day}"]`) : null;
+    const def = DEFAULT_OVERNIGHT_DAYS[day];
+    days[day] = {
+      enabled: chk ? chk.checked : def.enabled,
+      start: (startEl && startEl.value) ? startEl.value : def.start,
+      end: (endEl && endEl.value) ? endEl.value : def.end
+    };
+  });
+  return days;
+}
+
+document.getElementById('overnightDaysBody').addEventListener('input', (e) => {
+  const day = e.target.getAttribute('data-overnight-day-start') || e.target.getAttribute('data-overnight-day-end');
+  if (day) refreshOvernightRowUI(day);
+});
+document.getElementById('overnightDaysBody').addEventListener('change', (e) => {
+  const day = e.target.getAttribute('data-overnight-day-enabled') || e.target.getAttribute('data-overnight-day-start') || e.target.getAttribute('data-overnight-day-end');
+  if (day) refreshOvernightRowUI(day);
+});
+
+function copyOvernightDayRule(sourceDay, targetDays) {
+  const tbody = document.getElementById('overnightDaysBody');
+  if (!tbody) return;
+  const srcChk = tbody.querySelector(`input[data-overnight-day-enabled="${sourceDay}"]`);
+  const srcStart = tbody.querySelector(`input[data-overnight-day-start="${sourceDay}"]`);
+  const srcEnd = tbody.querySelector(`input[data-overnight-day-end="${sourceDay}"]`);
+  if (!srcChk || !srcStart || !srcEnd) return;
+  targetDays.forEach(day => {
+    const chk = tbody.querySelector(`input[data-overnight-day-enabled="${day}"]`);
+    const startEl = tbody.querySelector(`input[data-overnight-day-start="${day}"]`);
+    const endEl = tbody.querySelector(`input[data-overnight-day-end="${day}"]`);
+    if (chk) chk.checked = srcChk.checked;
+    if (startEl) startEl.value = srcStart.value;
+    if (endEl) endEl.value = srcEnd.value;
+    refreshOvernightRowUI(day);
+  });
+}
+
+document.getElementById('overnightCopySunBtn').addEventListener('click', () => {
+  copyOvernightDayRule('Sunday', DAYS_OF_WEEK);
+  showAdminToast('Copied Sunday overnight hours to all days. Click Save Overnight Schedule to publish.');
+});
+document.getElementById('overnightCopyWeeknightsBtn').addEventListener('click', () => {
+  copyOvernightDayRule('Monday', ['Monday', 'Tuesday', 'Wednesday', 'Thursday']);
+  showAdminToast('Copied Monday overnight hours to Mon–Thu. Click Save Overnight Schedule to publish.');
+});
+
+document.getElementById('overnightScheduleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const enabled = document.getElementById('overnightEnabledCheck').checked;
+  const days = collectOvernightDaysFromUI();
+  const res = await apiFetch('/api/settings/overnight', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, days })
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not save overnight schedule.', { isError: true });
+    return;
+  }
+  appSettings = data.settings || appSettings;
+  lastStateEtag = null;
+  renderOvernightControls();
+  renderDisplay();
+  fetchAuditLog();
+  showAdminToast(enabled ? 'Saved Overnight screen schedule (enabled).' : 'Saved Overnight screen schedule (currently disabled).');
+});
+
+async function submitOvernightOverride(mode) {
+  const durVal = document.getElementById('overnightOverrideDuration').value;
+  const payload = { mode };
+  if (mode !== 'auto' && durVal) {
+    payload.durationMinutes = Number(durVal);
+  }
+  const res = await apiFetch('/api/settings/overnight/override', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showAdminToast(data.error || 'Could not update overnight override.', { isError: true });
+    return;
+  }
+  appSettings = data.settings || appSettings;
+  lastStateEtag = null;
+  renderOvernightControls();
+  renderDisplay();
+  fetchAuditLog();
+  if (mode === 'force_awake') showAdminToast('All wall screens set to Awake (override active).');
+  else if (mode === 'force_blackout') showAdminToast('All wall screens set to Blank / Black (override active).');
+  else showAdminToast('Cleared override — screens resumed following Overnight schedule.');
+}
+
+document.getElementById('overnightForceAwakeBtn').addEventListener('click', () => submitOvernightOverride('force_awake'));
+document.getElementById('overnightForceBlankBtn').addEventListener('click', () => submitOvernightOverride('force_blackout'));
+document.getElementById('overnightResumeBtn').addEventListener('click', () => submitOvernightOverride('auto'));
 
 // Rooms CRUD: Create & Clear All Notices
 document.getElementById('createRoomForm').addEventListener('submit', async (e) => {
@@ -3309,15 +3693,110 @@ dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-i
 dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('border-indigo-500'); handleSpreadsheetFile(e.dataTransfer.files[0]); });
 
 // ============================================================================
-// ROOM THEMES BUILDER, IMAGE-TO-THEME EXTRACTOR & ARCHIVING
+// ROOM THEMES BUILDER, MULTI-GRAPHIC ASSETS, IMAGE-TO-THEME EXTRACTOR & ARCHIVING
 // ============================================================================
 let activeThemeListTab = 'active';
 let activeArchiveThemeId = null;
 let activeUnarchiveThemeId = null;
-let currentThemeBgFilename = null;
-let currentThemeBgUrl = null;
+let currentThemeAssets = [];
 let currentThemeExtractedPalette = [];
 let activeSwatchTarget = 'banner';
+
+function getSlotMeta(slotId) {
+  return graphicSlots.find(s => s.id === slotId) || graphicSlots[graphicSlots.length - 1];
+}
+
+function getThemeSlotUrl(slotId) {
+  const found = currentThemeAssets.find(a => a.slot === slotId && a.url);
+  return found ? found.url : null;
+}
+
+function syncUploadLabelForSlot(slotId, force = false) {
+  const labelInput = document.getElementById('themeUploadLabelInput');
+  if (!labelInput) return;
+  const cur = labelInput.value.trim();
+  const isDefaultVal = !cur || graphicSlots.some(s => s.defaultLabel.toLowerCase() === cur.toLowerCase() || s.label.toLowerCase() === cur.toLowerCase());
+  if (force || isDefaultVal) {
+    labelInput.value = getSlotMeta(slotId).defaultLabel;
+  }
+}
+
+function highlightGuideSlot(slotId) {
+  document.querySelectorAll('[data-guide-slot]').forEach(btn => {
+    const active = btn.getAttribute('data-guide-slot') === slotId;
+    btn.classList.toggle('ring-2', active);
+    btn.classList.toggle('ring-white/70', active);
+  });
+}
+
+function renderThemeAssetsList() {
+  const wrap = document.getElementById('themeAssetsList');
+  const extractAllBtn = document.getElementById('themeExtractAllBtn');
+  if (!wrap) return;
+
+  if (extractAllBtn) {
+    extractAllBtn.classList.toggle('hidden', currentThemeAssets.length === 0);
+    extractAllBtn.textContent = currentThemeAssets.length > 1
+      ? `Build Theme from All ${currentThemeAssets.length} Graphics`
+      : 'Rebuild Theme from Graphic';
+  }
+
+  wrap.replaceChildren();
+  if (!currentThemeAssets.length) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  wrap.classList.remove('hidden');
+
+  currentThemeAssets.forEach((asset, idx) => {
+    const labelInput = el('input', {
+      type: 'text',
+      value: asset.label || getSlotMeta(asset.slot).defaultLabel,
+      'data-asset-label': String(idx),
+      placeholder: 'Graphic label',
+      className: 'w-full min-w-[110px] bg-slate-800 text-slate-100 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    });
+
+    const slotSelect = el('select', {
+      'data-asset-slot': String(idx),
+      className: 'bg-slate-800 text-slate-200 text-xs rounded-lg px-2 py-1 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500'
+    }, graphicSlots.map(s => el('option', {
+      value: s.id,
+      text: s.label,
+      selected: asset.slot === s.id
+    })));
+
+    const row = el('div', {
+      className: 'flex flex-wrap sm:flex-nowrap items-center gap-2.5 rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2'
+    }, [
+      el('img', {
+        src: asset.url,
+        alt: asset.label || asset.slot,
+        className: 'w-12 h-10 rounded-lg object-contain bg-slate-950 border border-slate-700 p-0.5 shrink-0'
+      }),
+      el('div', { className: 'flex-1 min-w-[140px] grid grid-cols-1 sm:grid-cols-2 gap-1.5' }, [
+        labelInput,
+        slotSelect
+      ]),
+      el('div', { className: 'flex items-center gap-1.5 shrink-0' }, [
+        el('button', {
+          type: 'button',
+          'data-asset-extract': String(idx),
+          title: 'Extract colors & fonts from this graphic',
+          className: 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 transition',
+          text: 'Build Theme'
+        }),
+        el('button', {
+          type: 'button',
+          'data-asset-remove': String(idx),
+          className: 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-600/15 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition',
+          text: 'Remove'
+        })
+      ])
+    ]);
+    wrap.appendChild(row);
+  });
+}
 
 function populateThemeFontSelects() {
   const hSel = document.getElementById('themeFontHeadingSelect');
@@ -3505,14 +3984,17 @@ function renderThemeLivePreview() {
 
   const miniFrame = document.getElementById('themeMiniFrame');
   const miniBanner = document.getElementById('themeMiniBanner');
+  const miniBannerArt = document.getElementById('themeMiniBannerArt');
   const miniBody = document.getElementById('themeMiniBody');
   const miniOverlay = document.getElementById('themeMiniOverlay');
+  const miniCorner = document.getElementById('themeMiniCorner');
   const miniCard = document.getElementById('themeMiniCard');
   const miniUpNext = document.getElementById('themeMiniUpNext');
   const miniRoom = document.getElementById('themeMiniRoom');
   const miniClass = document.getElementById('themeMiniClass');
   const miniTime = document.getElementById('themeMiniTime');
   const miniLogo = document.getElementById('themeMiniLogo');
+  const miniEventLogo = document.getElementById('themeMiniEventLogo');
   const miniUpdated = document.getElementById('themeMiniUpdated');
 
   const hStack = getFontStack(fontHeading);
@@ -3526,9 +4008,21 @@ function renderThemeLivePreview() {
   miniBanner.style.color = overrideBanner ? bannerText : '#ffffff';
   document.getElementById('themeMiniBadge').textContent = customBadge || 'Kids';
 
+  const bannerUrl = getThemeSlotUrl('banner');
+  if (miniBannerArt) {
+    if (bannerUrl) {
+      miniBannerArt.style.backgroundImage = `url("${bannerUrl}")`;
+      miniBannerArt.classList.remove('hidden');
+    } else {
+      miniBannerArt.style.backgroundImage = '';
+      miniBannerArt.classList.add('hidden');
+    }
+  }
+
+  const bgUrl = getThemeSlotUrl('background');
   miniBody.style.backgroundColor = pageBg;
-  if (currentThemeBgUrl) {
-    miniBody.style.backgroundImage = `url("${currentThemeBgUrl}")`;
+  if (bgUrl) {
+    miniBody.style.backgroundImage = `url("${bgUrl}")`;
     miniBody.style.backgroundSize = 'cover';
     miniBody.style.backgroundPosition = 'center';
     miniOverlay.style.backgroundColor = hexToRgba(pageBg, overlayOpacity);
@@ -3536,6 +4030,17 @@ function renderThemeLivePreview() {
   } else {
     miniBody.style.backgroundImage = '';
     miniOverlay.classList.add('hidden');
+  }
+
+  const cornerUrl = getThemeSlotUrl('corner');
+  if (miniCorner) {
+    if (cornerUrl) {
+      miniCorner.setAttribute('src', cornerUrl);
+      miniCorner.classList.remove('hidden');
+    } else {
+      miniCorner.classList.add('hidden');
+      miniCorner.removeAttribute('src');
+    }
   }
 
   const cardTxt = (cardSurface === 'light' && calcContrastRatio(cardBg, '#1c1f24') >= 4.5)
@@ -3548,7 +4053,19 @@ function renderThemeLivePreview() {
   document.getElementById('themeMiniProgress').style.backgroundColor = accentColor;
 
   const isLightCanvas = hexToLuminance(pageBg) > 0.42;
+  const eventLogoUrl = getThemeSlotUrl('logo');
+  const replaceChurchLogo = document.getElementById('themeReplaceChurchLogoCheck').checked;
   miniLogo.setAttribute('src', isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png');
+  miniLogo.classList.toggle('hidden', Boolean(eventLogoUrl && replaceChurchLogo));
+  if (miniEventLogo) {
+    if (eventLogoUrl) {
+      miniEventLogo.setAttribute('src', eventLogoUrl);
+      miniEventLogo.classList.remove('hidden');
+    } else {
+      miniEventLogo.classList.add('hidden');
+      miniEventLogo.removeAttribute('src');
+    }
+  }
   miniUpdated.style.color = isLightCanvas ? '#475569' : '#cbd5e1';
 }
 
@@ -3565,11 +4082,14 @@ function resetThemeForm() {
   document.getElementById('themeEndDateInput').value = addDaysDateStr(today, 6);
   document.getElementById('themeApplyAllRoomsCheck').checked = false;
   document.getElementById('themeOverrideBannerCheck').checked = true;
-  currentThemeBgFilename = null;
-  currentThemeBgUrl = null;
+  document.getElementById('themeReplaceChurchLogoCheck').checked = false;
+  document.getElementById('themeUploadSlotSelect').value = 'background';
+  syncUploadLabelForSlot('background', true);
+  highlightGuideSlot('background');
+  currentThemeAssets = [];
   currentThemeExtractedPalette = [];
-  document.getElementById('themeRemoveImageBtn').classList.add('hidden');
   showThemeImageStatus('');
+  renderThemeAssetsList();
   renderThemeExtractedSwatches();
   renderThemeRoomChecklist([]);
   applyThemePackageToForm({
@@ -3598,11 +4118,27 @@ function populateThemeFormForEdit(t, isDuplicate = false) {
   document.getElementById('themeEndDateInput').value = isDuplicate ? addDaysDateStr(today, 6) : t.endDate;
   document.getElementById('themeApplyAllRoomsCheck').checked = Boolean(t.applyAllRooms);
   document.getElementById('themeOverrideBannerCheck').checked = Boolean(t.overrideAgeBanner);
-  currentThemeBgFilename = t.bgImageFilename || null;
-  currentThemeBgUrl = t.bgImageUrl || null;
+  document.getElementById('themeReplaceChurchLogoCheck').checked = Boolean(t.replaceChurchLogo);
+  if (Array.isArray(t.assets) && t.assets.length) {
+    currentThemeAssets = t.assets.map(a => ({
+      slot: a.slot || 'custom',
+      label: a.label || getSlotMeta(a.slot).defaultLabel,
+      filename: a.filename,
+      url: a.url || `/api/themes/assets/${a.filename}`
+    }));
+  } else if (t.bgImageFilename) {
+    currentThemeAssets = [{
+      slot: 'background',
+      label: 'Background',
+      filename: t.bgImageFilename,
+      url: t.bgImageUrl || `/api/themes/assets/${t.bgImageFilename}`
+    }];
+  } else {
+    currentThemeAssets = [];
+  }
   currentThemeExtractedPalette = Array.isArray(t.extractedPalette) ? [...t.extractedPalette] : [];
-  document.getElementById('themeRemoveImageBtn').classList.toggle('hidden', !currentThemeBgFilename);
-  showThemeImageStatus(currentThemeBgFilename ? 'Using saved background artwork.' : '');
+  showThemeImageStatus(currentThemeAssets.length ? `Loaded ${currentThemeAssets.length} saved graphic(s).` : '');
+  renderThemeAssetsList();
   renderThemeRoomChecklist(t.roomIds || []);
   applyThemePackageToForm({
     bannerBg: t.bannerBg,
@@ -3708,9 +4244,11 @@ function renderThemesTable() {
       statusPill = el('span', { className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-700 text-slate-300', text: 'Scheduled' });
     }
 
-    const thumbNode = t.bgImageUrl
-      ? el('img', { src: t.bgImageUrl, alt: t.name, className: 'w-12 h-8 rounded-lg object-cover border border-slate-700 shrink-0' })
+    const thumbUrl = t.bgImageUrl || t.logoImageUrl || t.bannerImageUrl || (t.assets && t.assets[0] && t.assets[0].url) || null;
+    const thumbNode = thumbUrl
+      ? el('img', { src: thumbUrl, alt: t.name, className: 'w-12 h-8 rounded-lg object-cover border border-slate-700 shrink-0 bg-slate-950' })
       : el('span', { className: 'w-12 h-8 rounded-lg border border-white/20 shrink-0 inline-block', style: { backgroundColor: t.bannerBg } });
+    const assetCount = Array.isArray(t.assets) ? t.assets.length : (t.bgImageFilename ? 1 : 0);
 
     const roomLabel = t.applyAllRooms
       ? 'All Rooms'
@@ -3741,7 +4279,10 @@ function renderThemesTable() {
             thumbNode,
             el('div', {}, [
               el('div', { className: 'font-semibold text-white', text: t.name }),
-              el('div', { className: 'text-xs text-slate-400', text: t.customBadge ? `Badge: "${t.customBadge}"` : (t.overrideAgeBanner ? 'Overrides banner color' : 'Keeps Age Group banner') })
+              el('div', {
+                className: 'text-xs text-slate-400',
+                text: `${t.customBadge ? `Badge: "${t.customBadge}"` : (t.overrideAgeBanner ? 'Overrides banner color' : 'Keeps Age Group banner')}${assetCount > 0 ? ` · ${assetCount} graphic${assetCount === 1 ? '' : 's'}` : ''}`
+              })
             ])
           ])
         ]),
@@ -3766,28 +4307,88 @@ function renderThemesTable() {
   });
 }
 
-async function handleThemeImageUpload(file) {
-  if (!file) return;
-  showThemeImageStatus(`Uploading "${file.name}" and generating theme package...`, false);
-  const form = new FormData();
-  form.append('file', file);
+async function extractThemePackageFromFilenames(filenames, labelDesc) {
+  if (!filenames || !filenames.length) return;
+  showThemeImageStatus(`Building theme package from ${labelDesc}...`, false);
   try {
-    const res = await apiFetch('/api/themes/upload-image', { method: 'POST', body: form });
+    const res = await apiFetch('/api/themes/extract-package', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filenames })
+    });
     if (res.status === 401) { handleAuthExpired(); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showThemeImageStatus(data.error || 'Could not process uploaded image.', true);
+      showThemeImageStatus(data.error || 'Could not extract theme package.', true);
       return;
     }
-    currentThemeBgFilename = data.bgImageFilename;
-    currentThemeBgUrl = data.bgImageUrl;
-    document.getElementById('themeRemoveImageBtn').classList.remove('hidden');
     const pkg = data.suggestedPackage || {};
     applyThemePackageToForm(pkg, { fillNameIfEmpty: true });
     const via = pkg.extractor === 'gemini' ? 'Gemini AI' : 'local Pillow analysis';
-    showThemeImageStatus(`Uploaded "${file.name}" and built an editable theme package via ${via}. Tweak any color or font below!`, false);
+    showThemeImageStatus(`Built editable theme package from ${labelDesc} via ${via}. Tweak any color or font below!`, false);
   } catch (err) {
-    showThemeImageStatus(`Image upload error: ${err.message}`, true);
+    showThemeImageStatus(`Theme extraction error: ${err.message}`, true);
+  }
+}
+
+async function handleThemeImageUploads(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length) return;
+  const remaining = Math.max(0, 10 - currentThemeAssets.length);
+  if (remaining <= 0) {
+    showThemeImageStatus('Maximum of 10 graphics per theme reached. Remove a graphic to upload another.', true);
+    return;
+  }
+  const batch = files.slice(0, remaining);
+  const slot = document.getElementById('themeUploadSlotSelect').value || 'background';
+  const baseLabel = document.getElementById('themeUploadLabelInput').value.trim() || getSlotMeta(slot).defaultLabel;
+  const shouldAutoExtract = currentThemeAssets.length === 0 || slot === 'background';
+
+  let uploadedCount = 0;
+  let lastPkg = null;
+  for (let i = 0; i < batch.length; i++) {
+    const file = batch[i];
+    const isLast = i === batch.length - 1;
+    const itemLabel = batch.length > 1 ? `${baseLabel} ${i + 1}` : baseLabel;
+    showThemeImageStatus(`Uploading "${file.name}" (${i + 1}/${batch.length})...`, false);
+    const form = new FormData();
+    form.append('file', file);
+    form.append('slot', slot);
+    form.append('label', itemLabel);
+    form.append('extract', (shouldAutoExtract && isLast) ? '1' : '0');
+    try {
+      const res = await apiFetch('/api/themes/upload-image', { method: 'POST', body: form });
+      if (res.status === 401) { handleAuthExpired(); return; }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showThemeImageStatus(data.error || `Could not process "${file.name}".`, true);
+        continue;
+      }
+      const asset = data.asset || {
+        slot,
+        label: itemLabel,
+        filename: data.bgImageFilename,
+        url: data.bgImageUrl
+      };
+      currentThemeAssets.push(asset);
+      uploadedCount += 1;
+      if (data.suggestedPackage) lastPkg = data.suggestedPackage;
+    } catch (err) {
+      showThemeImageStatus(`Image upload error: ${err.message}`, true);
+    }
+  }
+
+  renderThemeAssetsList();
+  renderThemeLivePreview();
+
+  if (uploadedCount > 0) {
+    if (lastPkg) {
+      applyThemePackageToForm(lastPkg, { fillNameIfEmpty: true });
+      const via = lastPkg.extractor === 'gemini' ? 'Gemini AI' : 'local Pillow analysis';
+      showThemeImageStatus(`Uploaded ${uploadedCount} graphic(s) into "${getSlotMeta(slot).label}" and built an editable theme package via ${via}.`, false);
+    } else {
+      showThemeImageStatus(`Uploaded ${uploadedCount} graphic(s) into "${getSlotMeta(slot).label}". Click "Build Theme" anytime to extract colors & fonts.`, false);
+    }
   }
 }
 
@@ -3855,8 +4456,24 @@ document.getElementById('themeExtractedSwatches').addEventListener('click', (e) 
   renderThemeLivePreview();
 });
 
+document.querySelectorAll('[data-guide-slot]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const slotId = btn.getAttribute('data-guide-slot');
+    const sel = document.getElementById('themeUploadSlotSelect');
+    if (sel) sel.value = slotId;
+    syncUploadLabelForSlot(slotId, false);
+    highlightGuideSlot(slotId);
+  });
+});
+
+document.getElementById('themeUploadSlotSelect').addEventListener('change', (e) => {
+  const slotId = e.target.value;
+  syncUploadLabelForSlot(slotId, false);
+  highlightGuideSlot(slotId);
+});
+
 document.getElementById('themeImageInput').addEventListener('change', (e) => {
-  handleThemeImageUpload(e.target.files[0]);
+  handleThemeImageUploads(e.target.files);
   e.target.value = '';
 });
 const themeDropZone = document.getElementById('themeImageDropZone');
@@ -3865,17 +4482,62 @@ themeDropZone.addEventListener('dragleave', () => themeDropZone.classList.remove
 themeDropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   themeDropZone.classList.remove('border-indigo-500');
-  handleThemeImageUpload(e.dataTransfer.files[0]);
+  handleThemeImageUploads(e.dataTransfer.files);
 });
 
-document.getElementById('themeRemoveImageBtn').addEventListener('click', () => {
-  currentThemeBgFilename = null;
-  currentThemeBgUrl = null;
-  currentThemeExtractedPalette = [];
-  document.getElementById('themeRemoveImageBtn').classList.add('hidden');
-  showThemeImageStatus('');
-  renderThemeExtractedSwatches();
-  renderThemeLivePreview();
+document.getElementById('themeExtractAllBtn').addEventListener('click', () => {
+  if (!currentThemeAssets.length) return;
+  extractThemePackageFromFilenames(
+    currentThemeAssets.map(a => a.filename),
+    currentThemeAssets.length > 1 ? `all ${currentThemeAssets.length} graphics` : `"${currentThemeAssets[0].label}"`
+  );
+});
+
+document.getElementById('themeAssetsList').addEventListener('input', (e) => {
+  const idxStr = e.target.getAttribute('data-asset-label');
+  if (idxStr !== null) {
+    const idx = Number(idxStr);
+    if (currentThemeAssets[idx]) currentThemeAssets[idx].label = e.target.value;
+  }
+});
+
+document.getElementById('themeAssetsList').addEventListener('change', (e) => {
+  const idxStr = e.target.getAttribute('data-asset-slot');
+  if (idxStr !== null) {
+    const idx = Number(idxStr);
+    if (currentThemeAssets[idx]) {
+      const oldSlot = currentThemeAssets[idx].slot;
+      const newSlot = e.target.value;
+      currentThemeAssets[idx].slot = newSlot;
+      if (!currentThemeAssets[idx].label || currentThemeAssets[idx].label === getSlotMeta(oldSlot).defaultLabel) {
+        currentThemeAssets[idx].label = getSlotMeta(newSlot).defaultLabel;
+        renderThemeAssetsList();
+      }
+      renderThemeLivePreview();
+    }
+  }
+});
+
+document.getElementById('themeAssetsList').addEventListener('click', (e) => {
+  const extBtn = e.target.closest('[data-asset-extract]');
+  if (extBtn) {
+    const idx = Number(extBtn.getAttribute('data-asset-extract'));
+    const asset = currentThemeAssets[idx];
+    if (asset) extractThemePackageFromFilenames([asset.filename], `"${asset.label || asset.slot}"`);
+    return;
+  }
+  const remBtn = e.target.closest('[data-asset-remove]');
+  if (remBtn) {
+    const idx = Number(remBtn.getAttribute('data-asset-remove'));
+    currentThemeAssets.splice(idx, 1);
+    if (!currentThemeAssets.length) {
+      currentThemeExtractedPalette = [];
+      showThemeImageStatus('');
+      renderThemeExtractedSwatches();
+    }
+    renderThemeAssetsList();
+    renderThemeLivePreview();
+  }
 });
 
 document.getElementById('themeApplyAllRoomsCheck').addEventListener('change', () => renderThemeRoomChecklist());
@@ -3901,7 +4563,7 @@ document.getElementById('themeResetFormBtn').addEventListener('click', resetThem
   });
 });
 
-['themeCustomBadgeInput', 'themeOverrideBannerCheck', 'themeCardSurfaceSelect', 'themeCardOpacityInput', 'themeOverlayOpacityInput', 'themeFontHeadingSelect', 'themeFontBodySelect'].forEach(id => {
+['themeCustomBadgeInput', 'themeOverrideBannerCheck', 'themeReplaceChurchLogoCheck', 'themeCardSurfaceSelect', 'themeCardOpacityInput', 'themeOverlayOpacityInput', 'themeFontHeadingSelect', 'themeFontBodySelect'].forEach(id => {
   const node = document.getElementById(id);
   if (!node) return;
   node.addEventListener('input', renderThemeLivePreview);
@@ -3936,6 +4598,7 @@ document.getElementById('themeBuilderForm').addEventListener('submit', async (e)
 
   const bannerBg = document.getElementById('themeBannerHex').value.trim();
   const pageBg = document.getElementById('themePageBgHex').value.trim();
+  const firstBgAsset = currentThemeAssets.find(a => a.slot === 'background');
   const payload = {
     name: document.getElementById('themeNameInput').value.trim(),
     customBadge: document.getElementById('themeCustomBadgeInput').value.trim(),
@@ -3944,6 +4607,7 @@ document.getElementById('themeBuilderForm').addEventListener('submit', async (e)
     applyAllRooms,
     roomIds,
     overrideAgeBanner: document.getElementById('themeOverrideBannerCheck').checked,
+    replaceChurchLogo: document.getElementById('themeReplaceChurchLogoCheck').checked,
     bannerBg,
     bannerText: pickAutoTextColor(bannerBg),
     accentColor: document.getElementById('themeAccentHex').value.trim(),
@@ -3955,7 +4619,13 @@ document.getElementById('themeBuilderForm').addEventListener('submit', async (e)
     bgOverlayOpacity: Number(document.getElementById('themeOverlayOpacityInput').value || 45) / 100,
     fontHeading: document.getElementById('themeFontHeadingSelect').value,
     fontBody: document.getElementById('themeFontBodySelect').value,
-    bgImageFilename: currentThemeBgFilename,
+    bgImageFilename: firstBgAsset ? firstBgAsset.filename : null,
+    assets: currentThemeAssets.map((a, idx) => ({
+      slot: a.slot,
+      label: (a.label || '').trim() || getSlotMeta(a.slot).defaultLabel,
+      filename: a.filename,
+      sortOrder: idx
+    })),
     extractedPalette: currentThemeExtractedPalette
   };
   if (editId && editVer) payload.version = Number(editVer);
@@ -4106,9 +4776,10 @@ document.getElementById('unarchiveThemeForm').addEventListener('submit', async (
   if (resetToken && params.get('kiosk') !== '1') {
     await startPasswordRecoveryFlow(resetToken);
   }
-  // Tick live clock & countdowns every 5 seconds on the iPad without hitting the network
+  // Tick live clock, countdowns & overnight blackout check every 5 seconds without hitting the network
   setInterval(() => {
-    if (currentTab === 'display' && useLiveClock) renderDisplay();
+    if (currentTab === 'display' && (useLiveClock || isKioskMode)) renderDisplay();
+    if (currentTab === 'admin' && activeAdminSubTab === 'settings') updateOvernightLiveStatusUI();
   }, 5000);
   // Poll server every 15 seconds using ETag (304 Not Modified when unchanged)
   setInterval(() => {

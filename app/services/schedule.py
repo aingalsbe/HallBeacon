@@ -292,11 +292,197 @@ def serialize_class(row: sqlite3.Row, today_str: str | None = None) -> dict:
 def get_settings_dict(conn: sqlite3.Connection, default_tz: str = "America/Chicago") -> dict:
     rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
     raw = {r["key"]: r["value"] for r in rows}
+    raw_overnight = None
+    if raw.get("overnight_config"):
+        try:
+            raw_overnight = json.loads(raw["overnight_config"])
+        except json.JSONDecodeError:
+            raw_overnight = None
+    overnight_cfg, _ = normalize_overnight_config(raw_overnight, strict=False)
     return {
         "theme": raw.get("theme", "dark"),
         "timezone": raw.get("timezone", default_tz),
         "showLogo": raw.get("show_logo", "1") == "1",
+        "overnight": overnight_cfg,
     }
+
+
+VALID_OVERNIGHT_OVERRIDES = ("auto", "force_awake", "force_blackout")
+DEFAULT_OVERNIGHT_DAYS = {
+    "Sunday": {"enabled": True, "start": "21:00", "end": "08:00"},
+    "Monday": {"enabled": True, "start": "21:00", "end": "08:00"},
+    "Tuesday": {"enabled": True, "start": "21:00", "end": "08:00"},
+    "Wednesday": {"enabled": True, "start": "21:00", "end": "08:00"},
+    "Thursday": {"enabled": True, "start": "21:00", "end": "08:00"},
+    "Friday": {"enabled": True, "start": "21:00", "end": "09:00"},
+    "Saturday": {"enabled": True, "start": "21:00", "end": "07:30"},
+}
+
+
+def default_overnight_config() -> dict:
+    return {
+        "enabled": False,
+        "overrideMode": "auto",
+        "overrideUntil": None,
+        "days": {day: dict(cfg) for day, cfg in DEFAULT_OVERNIGHT_DAYS.items()},
+    }
+
+
+def _parse_utc_iso(raw_value) -> datetime | None:
+    if raw_value is None:
+        return None
+    text = str(raw_value).strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def normalize_overnight_config(raw_cfg, strict: bool = False) -> tuple[dict | None, str | None]:
+    defaults = default_overnight_config()
+    if raw_cfg is None:
+        return defaults, None
+    if not isinstance(raw_cfg, dict):
+        if strict:
+            return None, "overnight must be an object"
+        return defaults, None
+
+    enabled = bool(raw_cfg.get("enabled", defaults["enabled"]))
+
+    raw_mode = raw_cfg.get("overrideMode", defaults["overrideMode"])
+    mode = str(raw_mode or "auto").strip().lower()
+    if mode not in VALID_OVERNIGHT_OVERRIDES:
+        if strict:
+            return None, f"overrideMode must be one of: {', '.join(VALID_OVERNIGHT_OVERRIDES)}"
+        mode = "auto"
+
+    override_until = None
+    if mode != "auto" and raw_cfg.get("overrideUntil") not in (None, ""):
+        parsed_dt = _parse_utc_iso(raw_cfg.get("overrideUntil"))
+        if parsed_dt is None:
+            if strict:
+                return None, "overrideUntil must be a valid ISO-8601 timestamp"
+            override_until = None
+        else:
+            override_until = parsed_dt.replace(microsecond=0).isoformat()
+
+    raw_days = raw_cfg.get("days")
+    if raw_days is not None and not isinstance(raw_days, dict):
+        if strict:
+            return None, "overnight.days must be an object keyed by day of week"
+        raw_days = {}
+
+    canonical_raw_days = {}
+    if isinstance(raw_days, dict):
+        for k, v in raw_days.items():
+            norm_k = normalize_day(str(k or ""))
+            if not norm_k:
+                if strict:
+                    return None, f"Invalid day name in overnight schedule: {k!r}"
+                continue
+            canonical_raw_days[norm_k] = v
+
+    days_out = {}
+    for day in VALID_DAYS:
+        d_def = defaults["days"][day]
+        entry = canonical_raw_days.get(day)
+        if entry is None:
+            days_out[day] = dict(d_def)
+            continue
+        if not isinstance(entry, dict):
+            if strict:
+                return None, f"Overnight entry for {day} must be an object"
+            days_out[day] = dict(d_def)
+            continue
+
+        day_enabled = bool(entry.get("enabled", d_def["enabled"]))
+        raw_start = entry.get("start", d_def["start"])
+        raw_end = entry.get("end", d_def["end"])
+        norm_start = normalize_time(raw_start)
+        norm_end = normalize_time(raw_end)
+        if not norm_start:
+            if strict:
+                return None, f"Invalid start time for {day}: {raw_start!r}"
+            norm_start = d_def["start"]
+        if not norm_end:
+            if strict:
+                return None, f"Invalid end time for {day}: {raw_end!r}"
+            norm_end = d_def["end"]
+        days_out[day] = {
+            "enabled": day_enabled,
+            "start": norm_start,
+            "end": norm_end,
+        }
+
+    return {
+        "enabled": enabled,
+        "overrideMode": mode,
+        "overrideUntil": override_until,
+        "days": days_out,
+    }, None
+
+
+def is_overnight_blackout_active(
+    overnight_cfg: dict | None,
+    day_name: str,
+    hhmm: str,
+    now_utc: datetime | None = None,
+) -> tuple[bool, str]:
+    """Evaluate whether screens should be blacked out at the given local day & HH:MM time."""
+    cfg, _ = normalize_overnight_config(overnight_cfg, strict=False)
+    mode = cfg["overrideMode"]
+    until_str = cfg["overrideUntil"]
+
+    override_active = mode in ("force_awake", "force_blackout")
+    if override_active and until_str:
+        until_dt = _parse_utc_iso(until_str)
+        now_dt = now_utc if now_utc is not None else datetime.now(timezone.utc)
+        if now_dt.tzinfo is None:
+            now_dt = now_dt.replace(tzinfo=timezone.utc)
+        else:
+            now_dt = now_dt.astimezone(timezone.utc)
+        if until_dt is not None and now_dt >= until_dt:
+            override_active = False
+
+    if override_active:
+        if mode == "force_awake":
+            return False, "override_awake"
+        return True, "override_blackout"
+
+    if not cfg["enabled"]:
+        return False, "disabled"
+
+    norm_day = normalize_day(day_name or "")
+    norm_time = normalize_time(hhmm)
+    if not norm_day or not norm_time:
+        return False, "invalid_time"
+
+    today_rule = cfg["days"].get(norm_day)
+    if today_rule and today_rule["enabled"]:
+        s = today_rule["start"]
+        e = today_rule["end"]
+        if s == e:
+            return True, "schedule_all_day"
+        if s < e and s <= norm_time < e:
+            return True, "schedule_same_day"
+        if s > e and norm_time >= s:
+            return True, "schedule_tonight"
+
+    prev_idx = (VALID_DAYS.index(norm_day) - 1) % len(VALID_DAYS)
+    prev_day = VALID_DAYS[prev_idx]
+    prev_rule = cfg["days"].get(prev_day)
+    if prev_rule and prev_rule["enabled"]:
+        ps = prev_rule["start"]
+        pe = prev_rule["end"]
+        if ps > pe and norm_time < pe:
+            return True, "schedule_overnight_wrap"
+
+    return False, "awake"
 
 
 def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str = "America/Chicago") -> dict:
@@ -326,7 +512,7 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
     state_version = get_state_version(conn)
     settings = get_settings_dict(conn, default_tz=default_tz)
 
-    from app.services.themes import FONT_PRESETS, list_themes_with_rooms
+    from app.services.themes import FONT_PRESETS, GRAPHIC_SLOTS, list_themes_with_rooms
 
     themes = list_themes_with_rooms(conn, today_str=today_str, status="all")
 
@@ -343,4 +529,5 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
         "scheduleList": classes,
         "themes": themes,
         "fontPresets": FONT_PRESETS,
+        "graphicSlots": GRAPHIC_SLOTS,
     }

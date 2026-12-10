@@ -25,8 +25,40 @@ MAX_THEME_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB
 MAX_IMAGE_PIXELS = 40_000_000  # Decompression-bomb guard
 MAX_RENDER_WIDTH = 1920
 MAX_RENDER_HEIGHT = 1080
+MAX_SMALL_ASSET_DIM = 800
+MAX_ASSETS_PER_THEME = 10
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 ASSET_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.webp$")
+
+GRAPHIC_SLOTS = [
+    {
+        "id": "background",
+        "label": "Background",
+        "description": "Full-bleed artwork behind the class cards (with overlay dimming).",
+    },
+    {
+        "id": "logo",
+        "label": "Event Logo",
+        "description": "Lower-left footer alongside or replacing the church logo (keeps PNG transparency).",
+    },
+    {
+        "id": "banner",
+        "label": "Banner Header Art",
+        "description": "Subtle tinted artwork inside the top room header behind the title & clock.",
+    },
+    {
+        "id": "corner",
+        "label": "Corner Accent",
+        "description": "Subtle decorative accent anchored in the lower-right corner of the display.",
+    },
+    {
+        "id": "custom",
+        "label": "Custom Graphic",
+        "description": "Saved in the theme gallery with your own label for color extraction or later use.",
+    },
+]
+GRAPHIC_SLOTS_MAP = {s["id"]: s for s in GRAPHIC_SLOTS}
+VALID_GRAPHIC_SLOTS = tuple(GRAPHIC_SLOTS_MAP.keys())
 
 FONT_PRESETS = [
     {
@@ -227,7 +259,11 @@ def card_text_colors_for_surface(card_surface: str, card_bg: str) -> tuple[str, 
     return "#1c1f24", "#5b6270"
 
 
-def process_and_save_theme_image(raw_bytes: bytes, assets_dir: Path) -> tuple[str, bytes, Image.Image]:
+def process_and_save_theme_image(
+    raw_bytes: bytes,
+    assets_dir: Path,
+    slot: str = "background",
+) -> tuple[str, bytes, Image.Image]:
     if not raw_bytes:
         raise ThemeImageError("Uploaded image file is empty.")
     if len(raw_bytes) > MAX_THEME_IMAGE_BYTES:
@@ -249,18 +285,25 @@ def process_and_save_theme_image(raw_bytes: bytes, assets_dir: Path) -> tuple[st
     finally:
         Image.MAX_IMAGE_PIXELS = prev_max
 
-    if img.width < 64 or img.height < 64:
-        raise ThemeImageError("Image is too small (minimum 64×64 pixels).")
+    min_dim = 32 if slot in ("logo", "corner") else 64
+    if img.width < min_dim or img.height < min_dim:
+        raise ThemeImageError(f"Image is too small (minimum {min_dim}×{min_dim} pixels).")
 
     if img.mode not in ("RGB", "RGBA"):
-        img = img.convert("RGB")
+        img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
 
-    # Downsize huge uploads while preserving aspect ratio
-    if img.width > MAX_RENDER_WIDTH or img.height > MAX_RENDER_HEIGHT:
-        img.thumbnail((MAX_RENDER_WIDTH, MAX_RENDER_HEIGHT), Image.Resampling.LANCZOS)
+    # Downsize huge uploads while preserving aspect ratio (smaller cap for logos/corner accents)
+    slot_norm = str(slot or "background").strip().lower()
+    if slot_norm in ("logo", "corner"):
+        max_w, max_h = MAX_SMALL_ASSET_DIM, MAX_SMALL_ASSET_DIM
+    else:
+        max_w, max_h = MAX_RENDER_WIDTH, MAX_RENDER_HEIGHT
+
+    if img.width > max_w or img.height > max_h:
+        img.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
 
     out_buf = BytesIO()
-    img.save(out_buf, format="WEBP", quality=84, method=4)
+    img.save(out_buf, format="WEBP", quality=86, method=4)
     webp_bytes = out_buf.getvalue()
 
     assets_dir = Path(assets_dir)
@@ -391,7 +434,7 @@ def extract_theme_package_pillow(pil_image: Image.Image) -> dict:
 
 
 def extract_theme_package_gemini(
-    webp_bytes: bytes,
+    webp_bytes: bytes | list[bytes],
     pillow_fallback: dict,
     api_key: str,
     model_name: str = "gemini-4-hydrogen",
@@ -405,7 +448,15 @@ def extract_theme_package_gemini(
         logger.warning("google-genai SDK not installed; falling back to Pillow theme extraction.")
         return {**pillow_fallback, "geminiFallbackReason": "google-genai SDK not installed"}
 
-    b64_img = base64.b64encode(webp_bytes).decode("ascii")
+    images_list = [webp_bytes] if isinstance(webp_bytes, (bytes, bytearray)) else list(webp_bytes)[:3]
+    image_inputs = [
+        {"type": "image", "mime_type": "image/webp", "data": base64.b64encode(b).decode("ascii")}
+        for b in images_list
+        if b
+    ]
+    if not image_inputs:
+        return pillow_fallback
+
     palette_hint = ", ".join(pillow_fallback.get("extractedPalette") or [])
     prompt = (
         "You are designing a readable classroom door digital-signage theme for a church (viewed on wall-mounted iPads "
@@ -426,10 +477,7 @@ def extract_theme_package_gemini(
         interaction = client.interactions.create(
             model=model_name or "gemini-4-hydrogen",
             store=False,
-            input=[
-                {"type": "image", "mime_type": "image/webp", "data": b64_img},
-                {"type": "text", "text": prompt},
-            ],
+            input=[*image_inputs, {"type": "text", "text": prompt}],
             response_format={
                 "type": "text",
                 "mime_type": "application/json",
@@ -486,6 +534,52 @@ def extract_theme_package_gemini(
     }
 
 
+def extract_theme_package_from_files(
+    filenames: list[str],
+    assets_dir: Path,
+    api_key: str = "",
+    model_name: str = "gemini-4-hydrogen",
+) -> dict:
+    assets_dir = Path(assets_dir)
+    loaded_bytes: list[bytes] = []
+    pil_thumbs: list[Image.Image] = []
+    for fname in filenames[:3]:
+        if not fname or not ASSET_FILENAME_RE.match(fname):
+            raise ThemeImageError(f"Invalid asset filename: {fname!r}")
+        fpath = assets_dir / fname
+        if not fpath.exists():
+            raise ThemeImageError(f"Asset file not found: {fname!r}")
+        raw = fpath.read_bytes()
+        loaded_bytes.append(raw)
+        im = Image.open(BytesIO(raw)).convert("RGB")
+        im.thumbnail((160, 160), Image.Resampling.BILINEAR)
+        pil_thumbs.append(im)
+
+    if not pil_thumbs:
+        raise ThemeImageError("At least one valid graphic is required to build a theme package.")
+
+    if len(pil_thumbs) == 1:
+        composite = pil_thumbs[0]
+    else:
+        total_w = sum(im.width for im in pil_thumbs)
+        max_h = max(im.height for im in pil_thumbs)
+        composite = Image.new("RGB", (total_w, max_h), (15, 23, 42))
+        x = 0
+        for im in pil_thumbs:
+            composite.paste(im, (x, 0))
+            x += im.width
+
+    pillow_pkg = extract_theme_package_pillow(composite)
+    if api_key:
+        return extract_theme_package_gemini(
+            webp_bytes=loaded_bytes,
+            pillow_fallback=pillow_pkg,
+            api_key=api_key,
+            model_name=model_name,
+        )
+    return pillow_pkg
+
+
 def is_theme_archived(archived_flag, end_date: str | None, today_str: str | None = None) -> bool:
     if archived_flag:
         return True
@@ -494,7 +588,23 @@ def is_theme_archived(archived_flag, end_date: str | None, today_str: str | None
     return False
 
 
-def serialize_theme(row: sqlite3.Row, room_ids: list[str], today_str: str | None = None) -> dict:
+def serialize_theme_asset(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "slot": row["slot"],
+        "label": row["label"],
+        "filename": row["filename"],
+        "url": f"/api/themes/assets/{row['filename']}",
+        "sortOrder": row["sort_order"],
+    }
+
+
+def serialize_theme(
+    row: sqlite3.Row,
+    room_ids: list[str],
+    assets: list[dict] | None = None,
+    today_str: str | None = None,
+) -> dict:
     try:
         palette = json.loads(row["extracted_palette_json"] or "[]")
         if not isinstance(palette, list):
@@ -514,9 +624,17 @@ def serialize_theme(row: sqlite3.Row, room_ids: list[str], today_str: str | None
     )
     is_upcoming = not effective_archived and bool(today_str) and bool(start_date) and today_str < start_date
 
-    bg_filename = row["bg_image_filename"] or None
+    asset_list = list(assets or [])
+    bg_asset = next((a for a in asset_list if a["slot"] == "background"), None)
+    logo_asset = next((a for a in asset_list if a["slot"] == "logo"), None)
+    banner_asset = next((a for a in asset_list if a["slot"] == "banner"), None)
+    corner_asset = next((a for a in asset_list if a["slot"] == "corner"), None)
+
+    bg_filename = (bg_asset["filename"] if bg_asset else None) or row["bg_image_filename"] or None
     fh = FONT_PRESETS_MAP.get(row["font_heading"], FONT_PRESETS_MAP["clean"])
     fb = FONT_PRESETS_MAP.get(row["font_body"], FONT_PRESETS_MAP["clean"])
+    keys = row.keys()
+    replace_church_logo = bool(row["replace_church_logo"]) if "replace_church_logo" in keys else False
 
     return {
         "id": row["id"],
@@ -531,6 +649,7 @@ def serialize_theme(row: sqlite3.Row, room_ids: list[str], today_str: str | None
         "applyAllRooms": bool(row["apply_all_rooms"]),
         "roomIds": list(room_ids),
         "overrideAgeBanner": bool(row["override_age_banner"]),
+        "replaceChurchLogo": replace_church_logo,
         "bannerBg": row["banner_bg"],
         "bannerText": row["banner_text"],
         "accentColor": row["accent_color"],
@@ -546,6 +665,10 @@ def serialize_theme(row: sqlite3.Row, room_ids: list[str], today_str: str | None
         "fontBodyStack": fb["stack"],
         "bgImageFilename": bg_filename,
         "bgImageUrl": f"/api/themes/assets/{bg_filename}" if bg_filename else None,
+        "logoImageUrl": logo_asset["url"] if logo_asset else None,
+        "bannerImageUrl": banner_asset["url"] if banner_asset else None,
+        "cornerImageUrl": corner_asset["url"] if corner_asset else None,
+        "assets": asset_list,
         "bgOverlayColor": row["bg_overlay_color"],
         "bgOverlayOpacity": float(row["bg_overlay_opacity"]),
         "extractedPalette": palette,
@@ -565,7 +688,15 @@ def list_themes_with_rooms(
     for tr in tr_rows:
         rooms_by_theme.setdefault(tr["theme_id"], []).append(tr["room_id"])
 
-    items = [serialize_theme(r, rooms_by_theme.get(r["id"], []), today_str=today_str) for r in rows]
+    ta_rows = conn.execute("SELECT * FROM theme_assets ORDER BY sort_order ASC, id ASC").fetchall()
+    assets_by_theme: dict[int, list[dict]] = {}
+    for ta in ta_rows:
+        assets_by_theme.setdefault(ta["theme_id"], []).append(serialize_theme_asset(ta))
+
+    items = [
+        serialize_theme(r, rooms_by_theme.get(r["id"], []), assets=assets_by_theme.get(r["id"], []), today_str=today_str)
+        for r in rows
+    ]
     status_norm = (status or "all").strip().lower()
     if status_norm == "active":
         return [t for t in items if not t["isArchived"]]
@@ -612,11 +743,15 @@ def find_overlapping_themes(
 def cleanup_unused_theme_image(conn: sqlite3.Connection, assets_dir: Path, filename: str | None) -> bool:
     if not filename or not ASSET_FILENAME_RE.match(filename):
         return False
-    ref_count = conn.execute(
+    ref_themes = conn.execute(
         "SELECT COUNT(*) FROM themes WHERE bg_image_filename = ?",
         (filename,),
     ).fetchone()[0]
-    if ref_count > 0:
+    ref_assets = conn.execute(
+        "SELECT COUNT(*) FROM theme_assets WHERE filename = ?",
+        (filename,),
+    ).fetchone()[0]
+    if (ref_themes + ref_assets) > 0:
         return False
     target = Path(assets_dir) / filename
     try:

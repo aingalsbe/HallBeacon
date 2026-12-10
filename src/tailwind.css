@@ -235,10 +235,18 @@ body.kiosk-mode #displayFooter {
   padding-top: 0;
 }
 
-body.kiosk-mode #displayLogo {
+body.kiosk-mode #displayLogo,
+body.kiosk-mode #themeEventLogo {
   height: clamp(2.25rem, 5.5vmin, 4.25rem);
   width: auto;
-  opacity: 0.9;
+  opacity: 0.92;
+}
+
+body.kiosk-mode #themeCornerGraphic {
+  max-height: clamp(3.5rem, 12vmin, 9rem);
+  max-width: 24vw;
+  bottom: max(clamp(0.75rem, 2vmin, 1.5rem), env(safe-area-inset-bottom, 0px));
+  right: max(clamp(1.25rem, 3.5vw, 3.5rem), env(safe-area-inset-right, 0px));
 }
 
 /* Compact landscape screens (e.g. 8" tablets, 720p displays) */
@@ -265,8 +273,13 @@ body.kiosk-mode #displayLogo {
     padding: clamp(0.7rem, 1.8vmin, 1.15rem) clamp(1.1rem, 2.8vmin, 2rem);
   }
 
-  body.kiosk-mode #displayLogo {
+  body.kiosk-mode #displayLogo,
+  body.kiosk-mode #themeEventLogo {
     height: clamp(1.75rem, 4.2vmin, 2.75rem);
+  }
+
+  body.kiosk-mode #themeCornerGraphic {
+    max-height: clamp(2.5rem, 9vmin, 5rem);
   }
 }
 

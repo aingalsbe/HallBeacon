@@ -55,6 +55,9 @@
           <button id="liveClockBtn" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">
             Live Clock: Off
           </button>
+          <span id="overnightSimBadge" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30" title="Wall kiosks (?kiosk=1) are blanked black during this window">
+            Overnight Blackout
+          </span>
           <button id="kioskBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">
             iPad Kiosk Mode
           </button>
@@ -83,8 +86,9 @@
     </div>
 
     <div id="ipadFrame" class="w-full max-w-4xl rounded-3xl overflow-hidden shadow-2xl border border-slate-800 transition-colors duration-300 bg-slate-900">
-      <div id="ageBanner" class="px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300 bg-indigo-700">
-        <div>
+      <div id="ageBanner" class="relative overflow-hidden px-6 sm:px-10 py-6 sm:py-8 flex flex-wrap items-center justify-between gap-4 transition-colors duration-300 bg-indigo-700">
+        <div id="bannerBgArt" class="hidden absolute inset-0 bg-cover bg-center pointer-events-none opacity-35"></div>
+        <div class="relative z-10">
           <div class="flex items-center gap-3 mb-1">
             <span id="ageBadge" class="inline-flex items-center px-3 py-1 rounded-full text-xs sm:text-sm font-bold uppercase tracking-wider bg-white/20 backdrop-blur-sm">Adults</span>
             <span id="statusDot" class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium opacity-90">
@@ -94,7 +98,7 @@
           </div>
           <h1 id="roomTitle" class="text-3xl sm:text-5xl font-extrabold tracking-tight">Room 101</h1>
         </div>
-        <div class="text-left sm:text-right">
+        <div class="relative z-10 text-left sm:text-right">
           <div id="displayTime" class="text-2xl sm:text-4xl font-bold tabular-nums">9:30 AM</div>
           <div id="displayDay" class="text-sm sm:text-base font-medium opacity-80">Sunday</div>
         </div>
@@ -107,6 +111,7 @@
 
       <div id="displayBody" class="relative overflow-hidden p-6 sm:p-10 space-y-6 bg-slate-900 transition-colors duration-300">
         <div id="displayBgOverlay" class="hidden absolute inset-0 pointer-events-none transition-colors duration-300"></div>
+        <img id="themeCornerGraphic" src="" alt="" class="hidden absolute bottom-3 right-4 z-10 pointer-events-none select-none object-contain opacity-45 max-h-24 max-w-[28%]" />
         <div id="currentClassCard" class="relative z-10 rounded-2xl bg-slate-800/70 border border-slate-700/70 p-6 sm:p-8 transition-colors duration-300">
           <div class="flex items-center justify-between gap-2 mb-2">
             <div id="currentClassHeading" class="text-xs font-semibold uppercase tracking-widest text-slate-400">Current Class</div>
@@ -141,6 +146,7 @@
         <div id="displayFooter" class="relative z-10 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 pt-1">
           <div class="flex items-center gap-3 min-w-0">
             <img id="displayLogo" src="/assets/LBC-logo-white.png" alt="Lenexa Baptist Church" class="h-9 sm:h-11 w-auto object-contain opacity-90 select-none pointer-events-none shrink-0" />
+            <img id="themeEventLogo" src="" alt="" class="hidden h-9 sm:h-11 w-auto object-contain opacity-95 select-none pointer-events-none shrink-0" />
             <span id="offlineBadge" class="hidden inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
               Offline · showing saved schedule
             </span>
@@ -150,7 +156,9 @@
       </div>
     </div>
 
-    <button id="exitKioskBtn" type="button" class="hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full text-xs font-medium bg-slate-900/75 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/80 shadow-lg backdrop-blur transition">
+    <div id="overnightOverlay" class="hidden fixed inset-0 z-40 bg-black" aria-hidden="true"></div>
+
+    <button id="exitKioskBtn" type="button" class="hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full text-xs font-medium bg-slate-900/75 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/80 shadow-lg backdrop-blur transition">
       Exit Kiosk
     </button>
   </main>
@@ -585,23 +593,83 @@
               </label>
             </div>
 
-            <!-- BACKGROUND IMAGE UPLOAD + AUTO THEME PACKAGE -->
-            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+            <!-- MULTI-GRAPHIC UPLOAD + VISUAL PLACEMENT GUIDE + AUTO THEME PACKAGE -->
+            <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div class="text-xs font-semibold text-slate-200">Background Image (Optional — Auto-Builds Theme Package)</div>
-                  <div class="text-[11px] text-slate-400">Upload PNG, JPG, or WebP (max 8 MB). Extracts editable colors &amp; curated fonts automatically.</div>
+                  <div class="text-xs font-semibold text-slate-200">Theme Graphics (Upload Multiple &amp; Label)</div>
+                  <div class="text-[11px] text-slate-400">Upload PNG, JPG, or WebP (max 8 MB each, up to 10 graphics). Auto-builds editable colors &amp; curated fonts.</div>
                 </div>
-                <button id="themeRemoveImageBtn" type="button" class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-600/15 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition">
-                  Remove Image
+                <button id="themeExtractAllBtn" type="button" class="hidden px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 transition">
+                  Build Theme from All Graphics
                 </button>
               </div>
-              <label id="themeImageDropZone" for="themeImageInput" class="flex items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/70 px-4 py-4 text-center cursor-pointer transition">
+
+              <!-- VISUAL PLACEMENT GUIDE -->
+              <div class="rounded-xl bg-slate-900/80 border border-slate-800 p-3 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Where Each Graphic Appears on the Door Screen</span>
+                  <span class="text-[10px] text-slate-400">Click a zone to select its upload slot</span>
+                </div>
+                <div class="rounded-lg overflow-hidden border border-slate-700/80 bg-slate-950 text-[10px] select-none">
+                  <button type="button" data-guide-slot="banner" class="w-full px-3 py-2 bg-indigo-600/30 hover:bg-indigo-600/45 border-b border-indigo-400/35 flex items-center justify-between text-left transition cursor-pointer">
+                    <span class="font-bold text-indigo-200">[1] Banner Header Art — subtle texture behind Room Title &amp; Clock</span>
+                    <span class="text-indigo-200/80 font-mono hidden sm:inline">9:30 AM</span>
+                  </button>
+                  <div class="p-2.5 space-y-2 bg-slate-900/80">
+                    <button type="button" data-guide-slot="background" class="w-full rounded-md border border-dashed border-sky-400/45 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-2.5 text-center transition cursor-pointer">
+                      <div class="font-bold text-sky-200">[2] Background — full-bleed canvas behind class cards (dimmed for readability)</div>
+                      <div class="mt-1.5 mx-auto max-w-[230px] rounded bg-slate-800/85 border border-slate-700 px-2 py-1 text-[9px] text-slate-300">Current Class Card · Up Next Card</div>
+                    </button>
+                    <div class="flex items-center justify-between gap-2 pt-0.5">
+                      <button type="button" data-guide-slot="logo" class="rounded border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 py-1 font-bold text-emerald-200 transition cursor-pointer">
+                        [3] Event Logo (lower-left)
+                      </button>
+                      <button type="button" data-guide-slot="corner" class="rounded border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 px-2 py-1 font-bold text-amber-200 transition cursor-pointer">
+                        [4] Corner Accent (lower-right)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="text-[10px] text-slate-400">
+                  Need another reference graphic for colors only? Choose <button type="button" data-guide-slot="custom" class="underline text-slate-300 hover:text-white">Custom Graphic</button> — saved in the gallery without crowding the sign.
+                </div>
+              </div>
+
+              <!-- SLOT & LABEL PICKER + MULTI-FILE DROPZONE -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label class="block text-xs text-slate-400">
+                  <span class="block mb-1 text-slate-300">Placement Slot</span>
+                  <select id="themeUploadSlotSelect" class="w-full bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="background">Background (Full Canvas)</option>
+                    <option value="logo">Event Logo (Lower-Left Footer)</option>
+                    <option value="banner">Banner Header Art (Top Strip)</option>
+                    <option value="corner">Corner Accent (Lower-Right)</option>
+                    <option value="custom">Custom Graphic (Palette / Gallery)</option>
+                  </select>
+                </label>
+                <label class="block text-xs text-slate-400">
+                  <span class="block mb-1 text-slate-300">Graphic Label</span>
+                  <input id="themeUploadLabelInput" type="text" value="Background" placeholder="e.g. VBS Logo, Tropical Background" class="w-full bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                </label>
+              </div>
+
+              <label id="themeImageDropZone" for="themeImageInput" class="flex items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/70 px-4 py-3.5 text-center cursor-pointer transition">
                 <span class="text-xl">🎨</span>
-                <span class="text-xs sm:text-sm font-medium text-slate-300">Click or drop event artwork here to upload &amp; generate theme package</span>
-                <input id="themeImageInput" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" />
+                <span class="text-xs sm:text-sm font-medium text-slate-300">Click or drop one or more images here to upload into the selected slot</span>
+                <input id="themeImageInput" type="file" multiple accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" />
               </label>
+
               <div id="themeImageStatus" class="hidden rounded-lg px-3 py-2 text-xs font-medium"></div>
+
+              <!-- UPLOADED GRAPHICS GALLERY -->
+              <div id="themeAssetsList" class="hidden space-y-2"></div>
+
+              <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input id="themeReplaceChurchLogoCheck" type="checkbox" class="accent-indigo-500" />
+                <span>Replace LBC church logo with Event Logo when an Event Logo graphic is uploaded</span>
+              </label>
+
               <div id="themeExtractedWrap" class="hidden space-y-2 pt-1">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span class="text-slate-400">Extracted Artwork Swatches — click to apply to:</span>
@@ -710,18 +778,20 @@
               <span id="themePreviewExtractorTag" class="hidden text-[11px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-semibold"></span>
             </div>
             <div id="themeMiniFrame" class="rounded-2xl overflow-hidden border border-slate-700 shadow-xl bg-slate-900">
-              <div id="themeMiniBanner" class="px-5 py-4 flex items-center justify-between" style="background-color:#0f766e;color:#ffffff">
-                <div>
+              <div id="themeMiniBanner" class="relative overflow-hidden px-5 py-4 flex items-center justify-between" style="background-color:#0f766e;color:#ffffff">
+                <div id="themeMiniBannerArt" class="hidden absolute inset-0 bg-cover bg-center pointer-events-none opacity-35"></div>
+                <div class="relative z-10">
                   <span id="themeMiniBadge" class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-white/20">Kids</span>
                   <div id="themeMiniRoom" class="text-xl font-extrabold mt-1">Kids Wing 105</div>
                 </div>
-                <div class="text-right">
+                <div class="relative z-10 text-right">
                   <div id="themeMiniTime" class="text-lg font-bold tabular-nums">9:30 AM</div>
                   <div class="text-xs opacity-80">Sunday</div>
                 </div>
               </div>
               <div id="themeMiniBody" class="relative overflow-hidden p-4 space-y-3 bg-slate-900">
                 <div id="themeMiniOverlay" class="absolute inset-0 pointer-events-none"></div>
+                <img id="themeMiniCorner" src="" alt="" class="hidden absolute bottom-2 right-2.5 z-10 pointer-events-none select-none object-contain opacity-45 max-h-12 max-w-[28%]" />
                 <div id="themeMiniCard" class="relative z-10 rounded-xl p-4 space-y-2 border border-white/15 backdrop-blur-sm">
                   <div id="themeMiniHeadingLabel" class="text-[10px] uppercase tracking-widest font-semibold opacity-75">Current Class</div>
                   <div id="themeMiniClass" class="text-lg font-bold">VBS Morning Rally</div>
@@ -735,7 +805,10 @@
                   <span class="opacity-75">10:45 AM</span>
                 </div>
                 <div class="relative z-10 flex items-center justify-between pt-1">
-                  <img id="themeMiniLogo" src="/assets/LBC-logo-white.png" alt="LBC" class="h-6 w-auto object-contain opacity-90" />
+                  <div class="flex items-center gap-2 min-w-0">
+                    <img id="themeMiniLogo" src="/assets/LBC-logo-white.png" alt="LBC" class="h-6 w-auto object-contain opacity-90 shrink-0" />
+                    <img id="themeMiniEventLogo" src="" alt="" class="hidden h-6 w-auto object-contain opacity-95 shrink-0" />
+                  </div>
                   <span id="themeMiniUpdated" class="text-[10px] opacity-70">Updated 9:30 AM</span>
                 </div>
               </div>
@@ -918,6 +991,82 @@
             <input id="showLogoCheck" type="checkbox" checked class="accent-indigo-500" />
             <span>Show LBC Church Logo (app header &amp; door displays)</span>
           </label>
+        </div>
+
+        <!-- OVERNIGHT SCREEN MODE & ADMIN OVERRIDE -->
+        <div id="overnightSettingsCard" class="rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="text-base font-semibold text-white">Overnight Screen Mode &amp; Admin Override</h3>
+              <p class="text-xs text-slate-400">Automatically sets every wall iPad / kiosk screen (<code class="text-indigo-300">?kiosk=1</code>) to solid black during configured overnight hours by day of week.</p>
+            </div>
+            <span id="overnightLiveStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700">Schedule Off</span>
+          </div>
+
+          <!-- IMMEDIATE OVERRIDE CONTROLS -->
+          <div class="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-semibold text-slate-200">Admin Immediate Override</div>
+              <div id="overnightOverrideInfo" class="text-xs text-slate-400">Following weekly schedule.</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                <span>Duration</span>
+                <select id="overnightOverrideDuration" class="bg-slate-800 text-slate-100 text-xs rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="120">2 hours</option>
+                  <option value="240" selected>4 hours</option>
+                  <option value="480">8 hours</option>
+                  <option value="">Until cleared</option>
+                </select>
+              </label>
+              <button id="overnightForceAwakeBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition">
+                Wake All Screens Now
+              </button>
+              <button id="overnightForceBlankBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition">
+                Blank All Screens Now
+              </button>
+              <button id="overnightResumeBtn" type="button" class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                Resume Schedule
+              </button>
+            </div>
+          </div>
+
+          <!-- WEEKLY OVERNIGHT SCHEDULE -->
+          <form id="overnightScheduleForm" class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <label class="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-200 cursor-pointer">
+                <input id="overnightEnabledCheck" type="checkbox" class="accent-indigo-500" />
+                <span>Enable Overnight Blackout Schedule</span>
+              </label>
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button id="overnightCopySunBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Copy Sunday to All Days</button>
+                <button id="overnightCopyWeeknightsBtn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Copy Mon to Mon–Thu</button>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-800">
+              <table class="w-full text-left text-xs sm:text-sm">
+                <thead class="bg-slate-800/60 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th class="px-3 py-2.5">Day of Week</th>
+                    <th class="px-3 py-2.5">Blank At (Start)</th>
+                    <th class="px-3 py-2.5">Wake At (End)</th>
+                    <th class="px-3 py-2.5">Active Window</th>
+                  </tr>
+                </thead>
+                <tbody id="overnightDaysBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
+              </table>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p class="text-[11px] text-slate-400">
+                Example: Friday 9:00 PM → 9:00 AM keeps screens black Friday night until Saturday morning at 9:00 AM.
+              </p>
+              <button id="saveOvernightBtn" type="submit" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                Save Overnight Schedule
+              </button>
+            </div>
+          </form>
         </div>
 
         <!-- STAFF ADMIN ACCOUNTS (Super Admin Only) -->

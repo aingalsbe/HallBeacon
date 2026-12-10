@@ -13,16 +13,21 @@ from app.services.themes import (
     ASSET_FILENAME_RE,
     FONT_PRESETS,
     FONT_PRESETS_MAP,
+    GRAPHIC_SLOTS,
+    GRAPHIC_SLOTS_MAP,
+    MAX_ASSETS_PER_THEME,
     STARTER_THEME_PRESETS,
     ThemeImageError,
     card_text_colors_for_surface,
     cleanup_unused_theme_image,
+    extract_theme_package_from_files,
     extract_theme_package_gemini,
     extract_theme_package_pillow,
     find_overlapping_themes,
     list_themes_with_rooms,
     process_and_save_theme_image,
     serialize_theme,
+    serialize_theme_asset,
 )
 
 
@@ -63,6 +68,37 @@ def _validate_room_ids(db, raw_room_ids) -> tuple[list[str], str | None]:
         missing = [rid for rid in cleaned if rid not in existing]
         if missing:
             return [], f"Unknown room ID(s): {', '.join(missing)}"
+    return cleaned, None
+
+
+def _load_theme_assets(db, theme_id: int) -> list[dict]:
+    rows = db.execute(
+        "SELECT * FROM theme_assets WHERE theme_id = ? ORDER BY sort_order ASC, id ASC",
+        (theme_id,),
+    ).fetchall()
+    return [serialize_theme_asset(r) for r in rows]
+
+
+def _validate_theme_assets(raw_assets, assets_dir: Path) -> tuple[list[dict], str | None]:
+    if not isinstance(raw_assets, list):
+        return [], "assets must be a list."
+    if len(raw_assets) > MAX_ASSETS_PER_THEME:
+        return [], f"A theme can have at most {MAX_ASSETS_PER_THEME} uploaded graphics."
+    cleaned = []
+    for idx, item in enumerate(raw_assets):
+        if not isinstance(item, dict):
+            return [], "Each asset entry must be an object."
+        fname = str(item.get("filename") or "").strip()
+        if not ASSET_FILENAME_RE.match(fname):
+            return [], f"Invalid asset filename: {fname!r}"
+        if not (assets_dir / fname).exists():
+            return [], f"Uploaded graphic '{fname}' was not found on the server. Please upload it again."
+        slot = str(item.get("slot") or "background").strip().lower()
+        if slot not in GRAPHIC_SLOTS_MAP:
+            return [], f"Invalid graphic slot: {slot!r}"
+        default_label = GRAPHIC_SLOTS_MAP[slot]["label"]
+        label = str(item.get("label") or default_label).strip()[:48] or default_label
+        cleaned.append({"slot": slot, "label": label, "filename": fname, "sort_order": idx})
     return cleaned, None
 
 
@@ -111,6 +147,7 @@ def _parse_theme_fields(db, body: dict, today_str: str, existing=None) -> tuple[
         return None, "Select at least one room or enable 'Apply to All Rooms'."
 
     override_age_banner = 1 if bool(pick("overrideAgeBanner", "override_age_banner", True)) else 0
+    replace_church_logo = 1 if bool(pick("replaceChurchLogo", "replace_church_logo", False)) else 0
 
     banner_bg = normalize_hex(pick("bannerBg", "banner_bg", "#4338ca"))
     if not banner_bg:
@@ -167,16 +204,44 @@ def _parse_theme_fields(db, body: dict, today_str: str, existing=None) -> tuple[
     if font_body not in FONT_PRESETS_MAP:
         return None, f"Invalid fontBody preset: {font_body!r}"
 
-    raw_bg_file = pick("bgImageFilename", "bg_image_filename", None)
-    if raw_bg_file is None or str(raw_bg_file).strip() == "":
-        bg_image_filename = None
+    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    if "assets" in body:
+        assets_list, asset_err = _validate_theme_assets(body.get("assets") or [], assets_dir)
+        if asset_err:
+            return None, asset_err
+        bg_asset = next((a for a in assets_list if a["slot"] == "background"), None)
+        bg_image_filename = bg_asset["filename"] if bg_asset else None
     else:
-        bg_image_filename = str(raw_bg_file).strip()
-        if not ASSET_FILENAME_RE.match(bg_image_filename):
-            return None, "Invalid background image filename."
-        asset_path = Path(current_app.config["THEME_ASSETS_DIR"]) / bg_image_filename
-        if not asset_path.exists():
-            return None, "Uploaded background image was not found on the server. Please upload it again."
+        raw_bg_file = pick("bgImageFilename", "bg_image_filename", None)
+        if raw_bg_file is None or str(raw_bg_file).strip() == "":
+            bg_image_filename = None
+        else:
+            bg_image_filename = str(raw_bg_file).strip()
+            if not ASSET_FILENAME_RE.match(bg_image_filename):
+                return None, "Invalid background image filename."
+            if not (assets_dir / bg_image_filename).exists():
+                return None, "Uploaded background image was not found on the server. Please upload it again."
+        if existing is not None:
+            existing_assets = _load_theme_assets(db, existing["id"])
+            if "bgImageFilename" in body:
+                assets_list = [
+                    {"slot": a["slot"], "label": a["label"], "filename": a["filename"], "sort_order": idx}
+                    for idx, a in enumerate(existing_assets)
+                    if a["slot"] != "background"
+                ]
+                if bg_image_filename:
+                    assets_list.insert(0, {"slot": "background", "label": "Background", "filename": bg_image_filename, "sort_order": 0})
+            else:
+                assets_list = [
+                    {"slot": a["slot"], "label": a["label"], "filename": a["filename"], "sort_order": idx}
+                    for idx, a in enumerate(existing_assets)
+                ]
+        else:
+            assets_list = (
+                [{"slot": "background", "label": "Background", "filename": bg_image_filename, "sort_order": 0}]
+                if bg_image_filename
+                else []
+            )
 
     bg_overlay_color = normalize_hex(pick("bgOverlayColor", "bg_overlay_color", page_bg))
     if not bg_overlay_color:
@@ -202,6 +267,8 @@ def _parse_theme_fields(db, body: dict, today_str: str, existing=None) -> tuple[
         "apply_all_rooms": apply_all_rooms,
         "room_ids": room_ids,
         "override_age_banner": override_age_banner,
+        "replace_church_logo": replace_church_logo,
+        "assets": assets_list,
         "banner_bg": banner_bg,
         "banner_text": banner_text,
         "accent_color": accent_color,
@@ -230,6 +297,7 @@ def list_themes():
         {
             "themes": themes,
             "fontPresets": FONT_PRESETS,
+            "graphicSlots": GRAPHIC_SLOTS,
             "starterPresets": STARTER_THEME_PRESETS,
             "geminiConfigured": bool(current_app.config.get("GEMINI_API_KEY")),
         }
@@ -253,30 +321,77 @@ def upload_theme_image():
         return jsonify({"error": "No image uploaded (expected multipart form field 'file')."}), 400
     uploaded = request.files["file"]
     raw_bytes = uploaded.read()
+    slot = str(request.form.get("slot") or "background").strip().lower()
+    if slot not in GRAPHIC_SLOTS_MAP:
+        slot = "background"
+    default_label = GRAPHIC_SLOTS_MAP[slot]["label"]
+    label = str(request.form.get("label") or default_label).strip()[:48] or default_label
+    run_extract = str(request.form.get("extract") or "1").strip().lower() not in ("0", "false", "no")
+
     assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
     try:
-        filename, webp_bytes, pil_img = process_and_save_theme_image(raw_bytes, assets_dir)
+        filename, webp_bytes, pil_img = process_and_save_theme_image(raw_bytes, assets_dir, slot=slot)
     except ThemeImageError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    pillow_pkg = extract_theme_package_pillow(pil_img)
     gemini_key = str(current_app.config.get("GEMINI_API_KEY") or "").strip()
     gemini_model = str(current_app.config.get("GEMINI_THEME_MODEL") or "gemini-4-hydrogen").strip()
-    if gemini_key:
-        suggested = extract_theme_package_gemini(
-            webp_bytes=webp_bytes,
-            pillow_fallback=pillow_pkg,
-            api_key=gemini_key,
-            model_name=gemini_model,
-        )
-    else:
-        suggested = pillow_pkg
+    suggested = None
+    if run_extract:
+        pillow_pkg = extract_theme_package_pillow(pil_img)
+        if gemini_key:
+            suggested = extract_theme_package_gemini(
+                webp_bytes=webp_bytes,
+                pillow_fallback=pillow_pkg,
+                api_key=gemini_key,
+                model_name=gemini_model,
+            )
+        else:
+            suggested = pillow_pkg
 
     return jsonify(
         {
             "ok": True,
             "bgImageFilename": filename,
             "bgImageUrl": f"/api/themes/assets/{filename}",
+            "asset": {
+                "slot": slot,
+                "label": label,
+                "filename": filename,
+                "url": f"/api/themes/assets/{filename}",
+            },
+            "suggestedPackage": suggested,
+            "geminiConfigured": bool(gemini_key),
+        }
+    )
+
+
+@themes_bp.route("/api/themes/extract-package", methods=["POST"])
+@require_admin
+def extract_theme_package():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+    filenames = body.get("filenames")
+    if not isinstance(filenames, list) or not filenames:
+        return jsonify({"error": "Provide at least one uploaded graphic filename."}), 400
+
+    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    gemini_key = str(current_app.config.get("GEMINI_API_KEY") or "").strip()
+    gemini_model = str(current_app.config.get("GEMINI_THEME_MODEL") or "gemini-4-hydrogen").strip()
+    try:
+        suggested = extract_theme_package_from_files(
+            filenames=[str(f or "").strip() for f in filenames],
+            assets_dir=assets_dir,
+            api_key=gemini_key,
+            model_name=gemini_model,
+        )
+    except ThemeImageError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    return jsonify(
+        {
+            "ok": True,
             "suggestedPackage": suggested,
             "geminiConfigured": bool(gemini_key),
         }
@@ -310,12 +425,12 @@ def create_theme():
             """
             INSERT INTO themes (
                 name, custom_badge, start_date, end_date, archived, apply_all_rooms, override_age_banner,
-                banner_bg, banner_text, accent_color, page_bg,
+                replace_church_logo, banner_bg, banner_text, accent_color, page_bg,
                 card_surface, card_bg, card_opacity, card_text, card_muted_text,
                 font_heading, font_body, bg_image_filename, bg_overlay_color, bg_overlay_opacity,
                 extracted_palette_json, version, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 fields["name"],
@@ -325,6 +440,7 @@ def create_theme():
                 fields["archived"],
                 fields["apply_all_rooms"],
                 fields["override_age_banner"],
+                fields["replace_church_logo"],
                 fields["banner_bg"],
                 fields["banner_text"],
                 fields["accent_color"],
@@ -346,6 +462,14 @@ def create_theme():
         theme_id = cur.lastrowid
         for rid in fields["room_ids"]:
             db.execute("INSERT OR IGNORE INTO theme_rooms (theme_id, room_id) VALUES (?, ?)", (theme_id, rid))
+        for idx, asset in enumerate(fields["assets"]):
+            db.execute(
+                """
+                INSERT INTO theme_assets (theme_id, slot, label, filename, sort_order, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (theme_id, asset["slot"], asset["label"], asset["filename"], idx, now),
+            )
         state_version = bump_state_version(db)
         log_audit(
             db,
@@ -358,15 +482,17 @@ def create_theme():
                 "endDate": fields["end_date"],
                 "applyAllRooms": bool(fields["apply_all_rooms"]),
                 "roomCount": len(fields["room_ids"]),
+                "assetCount": len(fields["assets"]),
             },
         )
         row = db.execute("SELECT * FROM themes WHERE id = ?", (theme_id,)).fetchone()
+        saved_assets = _load_theme_assets(db, theme_id)
 
     return (
         jsonify(
             {
                 "ok": True,
-                "theme": serialize_theme(row, fields["room_ids"], today_str=today_str),
+                "theme": serialize_theme(row, fields["room_ids"], assets=saved_assets, today_str=today_str),
                 "overlaps": overlaps,
                 "stateVersion": state_version,
             }
@@ -413,7 +539,9 @@ def update_theme(theme_id: int):
         if err:
             return jsonify({"error": err}), 400
 
-        old_bg = existing["bg_image_filename"]
+        old_files = {a["filename"] for a in _load_theme_assets(db, theme_id)}
+        if existing["bg_image_filename"]:
+            old_files.add(existing["bg_image_filename"])
         overlaps = find_overlapping_themes(
             db,
             start_date=fields["start_date"],
@@ -429,7 +557,7 @@ def update_theme(theme_id: int):
             """
             UPDATE themes
             SET name = ?, custom_badge = ?, start_date = ?, end_date = ?, archived = ?,
-                apply_all_rooms = ?, override_age_banner = ?,
+                apply_all_rooms = ?, override_age_banner = ?, replace_church_logo = ?,
                 banner_bg = ?, banner_text = ?, accent_color = ?, page_bg = ?,
                 card_surface = ?, card_bg = ?, card_opacity = ?, card_text = ?, card_muted_text = ?,
                 font_heading = ?, font_body = ?, bg_image_filename = ?,
@@ -445,6 +573,7 @@ def update_theme(theme_id: int):
                 fields["archived"],
                 fields["apply_all_rooms"],
                 fields["override_age_banner"],
+                fields["replace_church_logo"],
                 fields["banner_bg"],
                 fields["banner_text"],
                 fields["accent_color"],
@@ -467,6 +596,15 @@ def update_theme(theme_id: int):
         db.execute("DELETE FROM theme_rooms WHERE theme_id = ?", (theme_id,))
         for rid in fields["room_ids"]:
             db.execute("INSERT OR IGNORE INTO theme_rooms (theme_id, room_id) VALUES (?, ?)", (theme_id, rid))
+        db.execute("DELETE FROM theme_assets WHERE theme_id = ?", (theme_id,))
+        for idx, asset in enumerate(fields["assets"]):
+            db.execute(
+                """
+                INSERT INTO theme_assets (theme_id, slot, label, filename, sort_order, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (theme_id, asset["slot"], asset["label"], asset["filename"], idx, now),
+            )
 
         state_version = bump_state_version(db)
         log_audit(
@@ -474,16 +612,20 @@ def update_theme(theme_id: int):
             action="theme_updated",
             target_type="theme",
             target_id=str(theme_id),
-            details={"name": fields["name"], "startDate": fields["start_date"], "endDate": fields["end_date"]},
+            details={"name": fields["name"], "startDate": fields["start_date"], "endDate": fields["end_date"], "assetCount": len(fields["assets"])},
         )
         updated = db.execute("SELECT * FROM themes WHERE id = ?", (theme_id,)).fetchone()
-        if old_bg and old_bg != fields["bg_image_filename"]:
-            cleanup_unused_theme_image(db, assets_dir, old_bg)
+        saved_assets = _load_theme_assets(db, theme_id)
+        kept_files = {a["filename"] for a in saved_assets}
+        if fields["bg_image_filename"]:
+            kept_files.add(fields["bg_image_filename"])
+        for orphan in old_files - kept_files:
+            cleanup_unused_theme_image(db, assets_dir, orphan)
 
     return jsonify(
         {
             "ok": True,
-            "theme": serialize_theme(updated, fields["room_ids"], today_str=today_str),
+            "theme": serialize_theme(updated, fields["room_ids"], assets=saved_assets, today_str=today_str),
             "overlaps": overlaps,
             "stateVersion": state_version,
         }
@@ -530,11 +672,12 @@ def archive_theme(theme_id: int):
             r["room_id"]
             for r in db.execute("SELECT room_id FROM theme_rooms WHERE theme_id = ? ORDER BY room_id ASC", (theme_id,)).fetchall()
         ]
+        saved_assets = _load_theme_assets(db, theme_id)
 
     return jsonify(
         {
             "ok": True,
-            "theme": serialize_theme(updated, room_ids, today_str=today_str),
+            "theme": serialize_theme(updated, room_ids, assets=saved_assets, today_str=today_str),
             "stateVersion": state_version,
         }
     )
@@ -593,11 +736,12 @@ def unarchive_theme(theme_id: int):
             r["room_id"]
             for r in db.execute("SELECT room_id FROM theme_rooms WHERE theme_id = ? ORDER BY room_id ASC", (theme_id,)).fetchall()
         ]
+        saved_assets = _load_theme_assets(db, theme_id)
 
     return jsonify(
         {
             "ok": True,
-            "theme": serialize_theme(updated, room_ids, today_str=today_str),
+            "theme": serialize_theme(updated, room_ids, assets=saved_assets, today_str=today_str),
             "stateVersion": state_version,
         }
     )
@@ -612,8 +756,12 @@ def delete_theme(theme_id: int):
         existing = db.execute("SELECT id, name, bg_image_filename FROM themes WHERE id = ?", (theme_id,)).fetchone()
         if not existing:
             return jsonify({"error": f"Theme #{theme_id} not found"}), 404
+        files_to_check = {a["filename"] for a in _load_theme_assets(db, theme_id)}
+        if existing["bg_image_filename"]:
+            files_to_check.add(existing["bg_image_filename"])
         db.execute("DELETE FROM themes WHERE id = ?", (theme_id,))
-        cleanup_unused_theme_image(db, assets_dir, existing["bg_image_filename"])
+        for fname in files_to_check:
+            cleanup_unused_theme_image(db, assets_dir, fname)
         state_version = bump_state_version(db)
         log_audit(
             db,

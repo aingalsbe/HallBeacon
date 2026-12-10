@@ -329,3 +329,158 @@ def test_theme_crud_room_assignment_auto_archive_manual_archive_and_cleanup(app_
     del_res = c.delete(f"/api/themes/{tid}", headers=headers)
     assert del_res.status_code == 200
     assert not asset_path.exists()
+
+
+def _make_transparent_logo_png(size=(400, 160)) -> bytes:
+    img = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([20, 20, size[0] - 20, size[1] - 20], radius=24, fill=(245, 158, 11, 255))
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_multi_graphic_labeled_assets_extract_package_and_cleanup(app_instance):
+    c = app_instance.test_client()
+    headers = _login(c)
+
+    # 1. Upload multiple graphics with distinct slots & custom labels
+    bg_bytes = _make_test_image([(15, 118, 110), (12, 34, 51)], size=(1600, 900))
+    logo_bytes = _make_transparent_logo_png(size=(1200, 480))
+    banner_bytes = _make_test_image([(245, 158, 11), (180, 83, 9)], size=(1200, 300))
+    corner_bytes = _make_transparent_logo_png(size=(48, 48))  # >= 32px allowed for corner/logo!
+
+    up_bg = c.post(
+        "/api/themes/upload-image",
+        data={"file": (BytesIO(bg_bytes), "jungle_bg.png"), "slot": "background", "label": "Jungle Background"},
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert up_bg.status_code == 200
+    bg_asset = up_bg.get_json()["asset"]
+    assert bg_asset["slot"] == "background"
+    assert bg_asset["label"] == "Jungle Background"
+
+    up_logo = c.post(
+        "/api/themes/upload-image",
+        data={"file": (BytesIO(logo_bytes), "vbs_logo.png"), "slot": "logo", "label": "True North Logo", "extract": "0"},
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert up_logo.status_code == 200
+    up_logo_data = up_logo.get_json()
+    assert up_logo_data["suggestedPackage"] is None
+    logo_asset = up_logo_data["asset"]
+    assert logo_asset["slot"] == "logo"
+    assert logo_asset["label"] == "True North Logo"
+
+    # Logo should preserve alpha channel and be downscaled <= 800px
+    served_logo = c.get(logo_asset["url"])
+    assert served_logo.status_code == 200
+    logo_data = served_logo.data
+    served_logo.close()
+    logo_img = Image.open(BytesIO(logo_data))
+    assert logo_img.width <= 800 and logo_img.height <= 800
+    assert logo_img.mode in ("RGBA", "LA")
+
+    up_banner = c.post(
+        "/api/themes/upload-image",
+        data={"file": (BytesIO(banner_bytes), "header.png"), "slot": "banner", "label": "Header Ribbon", "extract": "0"},
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert up_banner.status_code == 200
+    banner_asset = up_banner.get_json()["asset"]
+
+    up_corner = c.post(
+        "/api/themes/upload-image",
+        data={"file": (BytesIO(corner_bytes), "compass.png"), "slot": "corner", "label": "Compass Stamp", "extract": "0"},
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert up_corner.status_code == 200
+    corner_asset = up_corner.get_json()["asset"]
+
+    # 2. Combined multi-image extraction endpoint
+    ext_res = c.post(
+        "/api/themes/extract-package",
+        json={"filenames": [bg_asset["filename"], logo_asset["filename"], banner_asset["filename"]]},
+        headers=headers,
+    )
+    assert ext_res.status_code == 200
+    ext_pkg = ext_res.get_json()["suggestedPackage"]
+    assert ext_pkg["extractor"] == "pillow"
+    assert contrast_ratio(ext_pkg["bannerBg"], ext_pkg["bannerText"]) >= 4.5
+
+    # 3. Create theme with all 4 labeled assets + replaceChurchLogo
+    create_res = c.post(
+        "/api/themes",
+        json={
+            "name": "VBS Multi-Asset Theme",
+            "customBadge": "VBS 2027",
+            "startDate": "2026-01-01",
+            "endDate": "2028-12-31",
+            "applyAllRooms": True,
+            "replaceChurchLogo": True,
+            "bannerBg": "#0f766e",
+            "accentColor": "#f59e0b",
+            "pageBg": "#0c2233",
+            "fontHeading": "playful",
+            "fontBody": "clean",
+            "assets": [
+                {"slot": "background", "label": "Jungle Background", "filename": bg_asset["filename"], "sortOrder": 0},
+                {"slot": "logo", "label": "True North Logo", "filename": logo_asset["filename"], "sortOrder": 1},
+                {"slot": "banner", "label": "Header Ribbon", "filename": banner_asset["filename"], "sortOrder": 2},
+                {"slot": "corner", "label": "Compass Stamp", "filename": corner_asset["filename"], "sortOrder": 3},
+            ],
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    t = create_res.get_json()["theme"]
+    tid = t["id"]
+    assert t["replaceChurchLogo"] is True
+    assert t["bgImageUrl"] == bg_asset["url"]
+    assert t["logoImageUrl"] == logo_asset["url"]
+    assert t["bannerImageUrl"] == banner_asset["url"]
+    assert t["cornerImageUrl"] == corner_asset["url"]
+    assert len(t["assets"]) == 4
+
+    # Public /api/state exposes assets and graphicSlots
+    state = c.get("/api/state").get_json()
+    assert len(state["graphicSlots"]) >= 5
+    state_theme = next(item for item in state["themes"] if item["id"] == tid)
+    assert state_theme["logoImageUrl"] == logo_asset["url"]
+    assert state_theme["replaceChurchLogo"] is True
+
+    # 4. PATCH removes corner asset -> unreferenced corner WebP cleaned up, others kept
+    assets_dir = Path(app_instance.config["THEME_ASSETS_DIR"])
+    patch_res = c.patch(
+        f"/api/themes/{tid}",
+        json={
+            "version": t["version"],
+            "replaceChurchLogo": False,
+            "assets": [
+                {"slot": "background", "label": "Renamed BG", "filename": bg_asset["filename"], "sortOrder": 0},
+                {"slot": "logo", "label": "True North Logo", "filename": logo_asset["filename"], "sortOrder": 1},
+            ],
+        },
+        headers=headers,
+    )
+    assert patch_res.status_code == 200
+    t2 = patch_res.get_json()["theme"]
+    assert t2["replaceChurchLogo"] is False
+    assert len(t2["assets"]) == 2
+    assert t2["assets"][0]["label"] == "Renamed BG"
+    assert t2["bannerImageUrl"] is None
+    assert t2["cornerImageUrl"] is None
+    assert not (assets_dir / corner_asset["filename"]).exists()
+    assert not (assets_dir / banner_asset["filename"]).exists()
+    assert (assets_dir / bg_asset["filename"]).exists()
+    assert (assets_dir / logo_asset["filename"]).exists()
+
+    # 5. Deleting theme removes remaining assets
+    del_res = c.delete(f"/api/themes/{tid}", headers=headers)
+    assert del_res.status_code == 200
+    assert not (assets_dir / bg_asset["filename"]).exists()
+    assert not (assets_dir / logo_asset["filename"]).exists()
