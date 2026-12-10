@@ -98,7 +98,7 @@ def load_config(overrides=None):
         "DB_PATH": db_path,
         "LEGACY_JSON_PATH": legacy_json_path,
         "CHURCH_TIMEZONE": os.environ.get("CHURCH_TIMEZONE", "America/Chicago"),
-        "BUILD_ID": os.environ.get("BUILD_ID", "v1.0.1"),
+        "BUILD_ID": os.environ.get("BUILD_ID", "v1.1.0"),
         "MAX_CONTENT_LENGTH": 10 * 1024 * 1024,
         "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", "").strip(),
         "GEMINI_THEME_MODEL": os.environ.get("GEMINI_THEME_MODEL", "gemini-4-hydrogen").strip(),

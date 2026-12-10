@@ -5,11 +5,15 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
-## [Unreleased] — `v1.1.0` *(In Progress)*
-**Target Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.1.0  
-**Branch:** `release/v1.1.0` *(not yet tagged; `BUILD_ID` will be bumped to `v1.1.0` upon final release)*
+## [v1.1.0](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.1.0) — Room Themes, Overnight Mode, Unoccupied Rooms, Class Dates & Account Recovery
+**GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.1.0  
+**Tag:** `v1.1.0`  
+**Date:** 2026-12-10
 
-### Planned / Completed So Far
+### Overview
+Feature release adding date-bounded **Room Themes** (with multi-graphic uploads and Gemini AI / Pillow theme generation), scheduled **Overnight Screen Mode**, an **Unoccupied Rooms** display state with bulk admin controls, **Class Start/End Dates & Archiving**, **Single-Use Account Recovery Links** (with Resend HTTP API and SMTP delivery), **LBC branding refinements**, and cleaner Admin Panel ergonomics.
+
+### Highlights
 - **Class Start & Stop Dates, Continuous Mode & Archiving:**
   - Added `start_date`, `end_date`, and `archived` columns (SQLite schema `v3`) with defaults of **today** (church timezone) for Start Date and **6 months out, snapped on or after to the class's scheduled Day** for End Date, plus a **Continuous** option that removes the end-date restriction.
   - Kiosks and Door Displays automatically hide classes before their Start Date, after their End Date, or when archived; classes past their End Date automatically move to Archived.
@@ -19,14 +23,14 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 - **Staff Account Management, Single-Use Recovery Links & Resend / SMTP Email:**
   - Eliminated browser autofill and accidental password-manager overwrite prompts on the Add Staff Account form (using non-password text input with a one-click strong passphrase **Gen** button and copyable credentials handoff).
   - Added optional staff email storage (`users.email`), outgoing email delivery via the **Resend HTTP API** (`RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `APP_BASE_URL`) with standard **SMTP** fallback (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`), and a live email readiness indicator for Super Admins (`Email: Resend Ready` / `Email: SMTP Ready`).
-  - Added **Super-Admin-only** lockout visibility, one-click **Unlock**, and **Single-Use Expiring Recovery Links** (`/?reset=<token>`, 60-minute TTL, SHA-256 hashed in SQLite) that unlock the account, invalidate stale sessions, email the link via SMTP (with one-click copy fallback), and take the user directly to a dedicated **"Set Your New Password"** screen.
+  - Added **Super-Admin-only** lockout visibility, one-click **Unlock**, and **Single-Use Expiring Recovery Links** (`/?reset=<token>`, 60-minute TTL, SHA-256 hashed in SQLite) that unlock the account, invalidate stale sessions, email the link (with one-click copy fallback), and take the user directly to a dedicated **"Set Your New Password"** screen.
   - Enforced `must_change_password` server-side (`403 PASSWORD_CHANGE_REQUIRED`) and across page reloads, and added immediate session invalidation (`users.session_version`) on password changes, recovery links, and role/status updates.
 - **Date-Bounded Room Themes, Multi-Graphic Labeled Uploads & Image-to-Theme Builder:**
   - Added `themes`, `theme_rooms`, and `theme_assets` tables (SQLite schema `v5`–`v6`) supporting temporary room look-and-feel packages (e.g., VBS week, Christmas, Easter, Youth Camp) with Start/Stop dates, multi-room selection or campus-wide **All Rooms**, optional **Custom Badge Text**, and optional Age Group banner override.
   - Added multi-graphic labeled uploads (up to 10 PNG/JPG/WebP graphics per theme with RGBA transparency preservation) across relevant default slots — **Background**, **Event Logo** (with optional **Replace Church Logo** toggle), **Banner Header Art**, **Corner Accent**, and **Custom Graphic** — plus an interactive **Visual Placement Guide** in the Theme Builder showing exactly where each graphic appears on the door screen.
   - Added hardened artwork upload & extraction (`POST /api/themes/upload-image`, `POST /api/themes/extract-package`, EXIF-stripped & optimized to WebP inside persistent `DATA_DIR/theme_assets/`) that automatically generates an editable **Theme Package** from a single graphic or all uploaded graphics combined (colors, WCAG-checked banner contrast, frosted card surface, overlay dimming, extracted swatches, and mood-matched curated fonts) using the **Gemini Interactions API (`gemini-4-hydrogen`)** when `GEMINI_API_KEY` is configured, with seamless local **Pillow** fallback when unconfigured.
   - Bundled 5 curated offline `.woff2` display fonts (`Fredoka`, `Oswald`, `Montserrat`, `Merriweather`, `Caveat`) plus Clean Sans locally in `public/assets/fonts/` (zero external CDNs).
-  - Added the **Room Themes** Admin sub-tab with quick starter presets, live kiosk preview (rendering all 4 graphic slots in real time), Active/Archived tabs, automatic archiving after End Date, manual Archive/Restore with Undo, and Clone.
+  - Organized **Room Themes** with **Active & Scheduled Themes** at the top, **Theme Builder & Live Preview** in the middle, and **Archived Themes** at the bottom, complete with quick starter presets, automatic archiving after End Date, manual Archive/Restore with Undo, and Clone.
 - **Overnight Screen Mode & Admin Override:**
   - Added per-day-of-week **Overnight Screen Schedule** (`Sunday`–`Saturday`, no calendar dates, supporting different schedules per day and automatic midnight wrap-around such as Friday `9:00 PM → 9:00 AM` Saturday) inside **Admin Panel → Settings, Staff & Activity** directly below **Door Display Appearance & Timezone**.
   - During active Overnight blackout hours, every wall-mounted kiosk (`?kiosk=1`) automatically switches to a pure solid black screen (`#000000`) with matching `<meta name="theme-color" content="#000000">` while silently continuing background clock ticks and 15-second ETag sync; the desktop Door Display simulator remains viewable with an **Overnight Blackout** status badge.
@@ -34,13 +38,14 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 - **Unoccupied Rooms Display & Bulk Admin Controls:**
   - Upgraded the empty/unoccupied classroom display from generic text (*"No Class Scheduled Right Now"*) to a clean built-in open-door vector graphic + bold **Unoccupied** heading (`Unoccupied` status indicator in the top banner) that adapts seamlessly to Dark, Light, and active Room Themes (VBS, Christmas, Easter, etc.) while keeping the **Up Next** banner visible below.
   - Added `rooms.force_unoccupied` (SQLite schema `v7`, preserved across spreadsheet imports and rollbacks) and `POST /api/rooms/unoccupied` so admins can toggle **individual rooms**, **selected rooms**, or **all rooms** into or out of the Unoccupied state in one click from **Admin Panel → Rooms** (with Undo and audit logging).
-- **LBC Negative-White Logo Branding:**
-  - Replaced the upper-left admin/default header logo with the trimmed negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background) sized to match the prior header height and scale responsively across phone, iPad, and desktop screens.
-  - Added the trimmed, scalable, non-intrusive logo (`LBC-logo-white.png`) to the lower-left of the Door Display and full-bleed Kiosk (`?kiosk=1`) screens, automatically switching to the dark-navy logo (`LBC-logo.png`) when Light theme is active.
+- **LBC Branding & Admin Panel Layout Polish:**
+  - Replaced the upper-left admin/default header logo with the trimmed negative-white horizontal LBC logo (`LBC-logo-white.png`, removing the white pill background) sized responsively across phone, iPad, and desktop screens, and added it to the lower-left of Door Display and Kiosk (`?kiosk=1`) screens (automatically switching to `LBC-logo.png` on light canvases).
+  - Clearly distinguished **Setup · Add New** panels from **Existing** room/class lists on the Rooms and Classes tabs, and defaulted collapsible list panels under **Settings, Staff & Activity** (**Overnight Screen Mode**, **Staff Admin Accounts**, **Recent Activity**) to collapsed with quick Expand/Collapse headers.
 
-### Upgrade Notes *(Draft)*
+### Upgrade Notes
 - Automatic, idempotent SQLite schema migration (`v2` → `v7`) runs on startup; existing classes remain active/continuous until dates or archive status are set, existing rooms default to normal scheduled occupancy, and any legacy single-background themes automatically migrate into `theme_assets`.
-- Configure optional **Resend HTTP API** (`RESEND_API_KEY`, `EMAIL_FROM`, `APP_BASE_URL`) or fallback `SMTP_*` environment variables (see `.env.example`) to enable automatic recovery emails; without email configured, Super Admins can still generate and copy one-time recovery links manually.
+- Rebuild and restart the container (`docker compose up -d --build`); deployed wall iPads will automatically reload on their next 15-second poll when `buildId` transitions to `v1.1.0`.
+- Configure optional **Resend HTTP API** (`RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`, `APP_BASE_URL`) or fallback `SMTP_*` environment variables (see `.env.example`) to enable automatic recovery emails; without email configured, Super Admins can still generate and copy one-time recovery links manually.
 - Configure optional `GEMINI_API_KEY` (and optional `GEMINI_THEME_MODEL`, default `gemini-4-hydrogen`) to use Gemini AI for image-to-theme extraction; otherwise extraction runs locally via Pillow with zero external calls.
 
 ---
