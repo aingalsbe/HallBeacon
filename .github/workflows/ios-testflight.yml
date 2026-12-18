@@ -20,6 +20,24 @@ jobs:
         working-directory: apple/HallBeacon
         run: xcodegen generate
 
+      - name: Import Apple Development Certificate
+        env:
+          IOS_DEV_CERT_BASE64: ${{ secrets.IOS_DEV_CERT_BASE64 }}
+          IOS_DEV_CERT_PASSWORD: ${{ secrets.IOS_DEV_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASS="ci-temp-pass"
+          CERT_PATH="$RUNNER_TEMP/dev_cert.p12"
+
+          echo "$IOS_DEV_CERT_BASE64" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_DEV_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
       - name: Prepare App Store Connect API Key
         env:
           ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
