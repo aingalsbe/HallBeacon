@@ -1,0 +1,87 @@
+<managedAppConfiguration>
+  <version>1</version>
+  <bundleId>com.hipfog.hallbeacon</bundleId>
+  <dict>
+    <string keyName="serverURL">
+      <defaultValue>
+        <value>https://hallbeacon.app</value>
+      </defaultValue>
+    </string>
+    <string keyName="orgSlug" />
+    <string keyName="roomId" />
+    <boolean keyName="locked">
+      <defaultValue>
+        <value>false</value>
+      </defaultValue>
+    </boolean>
+    <boolean keyName="allowLocalUnlock">
+      <defaultValue>
+        <value>true</value>
+      </defaultValue>
+    </boolean>
+    <string keyName="adminPin" />
+    <boolean keyName="useASAM">
+      <defaultValue>
+        <value>false</value>
+      </defaultValue>
+    </boolean>
+  </dict>
+  <presentation defaultLocale="en-US">
+    <field keyName="serverURL" type="input">
+      <label>
+        <language value="en-US">Server URL</language>
+      </label>
+      <description>
+        <language value="en-US">Base URL of the HallBeacon or self-hosted classroom sign server (e.g. https://lbcsigns.hipfog.com).</language>
+      </description>
+    </field>
+    <field keyName="orgSlug" type="input">
+      <label>
+        <language value="en-US">Organization Slug</language>
+      </label>
+      <description>
+        <language value="en-US">Optional multi-tenant organization slug (leave blank for single-tenant servers).</language>
+      </description>
+    </field>
+    <field keyName="roomId" type="input">
+      <label>
+        <language value="en-US">Room ID</language>
+      </label>
+      <description>
+        <language value="en-US">Exact Room ID to display on this iPad (must match a room in /api/state).</language>
+      </description>
+    </field>
+    <field keyName="locked" type="checkbox">
+      <label>
+        <language value="en-US">Lock Room Display</language>
+      </label>
+      <description>
+        <language value="en-US">When enabled with a Room ID, boots directly into full-screen locked kiosk mode.</language>
+      </description>
+    </field>
+    <field keyName="allowLocalUnlock" type="checkbox">
+      <label>
+        <language value="en-US">Allow Local PIN Unlock</language>
+      </label>
+      <description>
+        <language value="en-US">If unchecked, disables the on-screen unlock gesture so only MDM can change the room.</language>
+      </description>
+    </field>
+    <field keyName="adminPin" type="input">
+      <label>
+        <language value="en-US">Local Admin PIN</language>
+      </label>
+      <description>
+        <language value="en-US">Optional 4-8 digit PIN required to unlock App Management on the iPad.</language>
+      </description>
+    </field>
+    <field keyName="useASAM" type="checkbox">
+      <label>
+        <language value="en-US">Use Autonomous Single App Mode (ASAM)</language>
+      </label>
+      <description>
+        <language value="en-US">Requests iPadOS Guided Access lock automatically when the room is locked (requires MDM ASAM allowlist).</language>
+      </description>
+    </field>
+  </presentation>
+</managedAppConfiguration>
