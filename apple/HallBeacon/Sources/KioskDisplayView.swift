@@ -46,15 +46,14 @@ struct KioskDisplayView: View {
             }
 
             if store.allowLocalUnlock {
-                Color.clear
-                    .frame(width: 140, height: 140)
+                Color.black.opacity(0.001)
+                    .frame(width: 160, height: 160)
                     .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 3.0) {
-                        if store.hasAdminPin {
-                            showPinPrompt = true
-                        } else {
-                            store.unlockDisplay()
-                        }
+                    .onLongPressGesture(minimumDuration: 2.0, maximumDistance: 60) {
+                        triggerUnlock()
+                    }
+                    .onTapGesture(count: 5) {
+                        triggerUnlock()
                     }
             }
         }
@@ -65,6 +64,14 @@ struct KioskDisplayView: View {
                 onVerify: { store.verifyPin($0) },
                 onSuccess: { store.unlockDisplay() }
             )
+        }
+    }
+
+    private func triggerUnlock() {
+        if store.hasAdminPin {
+            showPinPrompt = true
+        } else {
+            store.unlockDisplay()
         }
     }
 }

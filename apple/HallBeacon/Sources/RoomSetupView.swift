@@ -147,7 +147,7 @@ struct RoomSetupView: View {
                     .controlSize(.large)
                     .disabled(store.effectiveRoomId.isEmpty)
 
-                    Text("When locked, hold the bottom-left corner for 3 seconds to open the PIN prompt and return here.")
+                    Text("When locked, hold the bottom-left corner for 2 seconds (or tap it 5 times) to open the PIN prompt and return here.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
