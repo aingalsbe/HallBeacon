@@ -1,4 +1,4 @@
-from flask import Blueprint, current_app, g, jsonify, request, send_from_directory
+from flask import Blueprint, Response, current_app, g, jsonify, request, send_from_directory
 
 from app.db import get_registry_db
 from app.routes.auth import require_admin
@@ -8,12 +8,25 @@ from app.tenants import create_pairing_code, get_tenant, resolve_pairing_code
 tenants_bp = Blueprint("tenants", __name__)
 
 
+def _org_not_found():
+    return send_from_directory(current_app.static_folder, "org-not-found.html"), 404
+
+
+def _tenant_shell():
+    html = current_app.config.get("TENANT_INDEX_HTML")
+    if not html:
+        from app.branding import tenant_index_html
+
+        html = tenant_index_html()
+    return Response(html, mimetype="text/html; charset=utf-8")
+
+
 @tenants_bp.route("/d/<org_slug>/<path:room_id>", methods=["GET"])
 def tenant_display_page(org_slug, room_id):
     tenant = get_tenant(get_registry_db(), org_slug)
     if not tenant:
-        return jsonify({"error": "Organization not found"}), 404
-    return send_from_directory(current_app.static_folder, "index.html")
+        return _org_not_found()
+    return _tenant_shell()
 
 
 @tenants_bp.route("/a/<org_slug>", methods=["GET"])
@@ -21,13 +34,13 @@ def tenant_display_page(org_slug, room_id):
 def tenant_admin_page(org_slug):
     tenant = get_tenant(get_registry_db(), org_slug)
     if not tenant:
-        return jsonify({"error": "Organization not found"}), 404
-    return send_from_directory(current_app.static_folder, "index.html")
+        return _org_not_found()
+    return _tenant_shell()
 
 
 @tenants_bp.route("/pair", methods=["GET"])
 def pair_page():
-    return send_from_directory(current_app.static_folder, "index.html")
+    return send_from_directory(current_app.static_folder, "pair.html")
 
 
 @tenants_bp.route("/api/tenants/<org_slug>", methods=["GET"])

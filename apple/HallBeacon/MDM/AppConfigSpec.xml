@@ -32,7 +32,7 @@
         <language value="en-US">Server URL</language>
       </label>
       <description>
-        <language value="en-US">Base URL of the HallBeacon or self-hosted classroom sign server (e.g. https://lbcsigns.hipfog.com).</language>
+        <language value="en-US">Base URL of the HallBeacon server. Use https://hallbeacon.app unless this iPad should stay on a legacy single-tenant server.</language>
       </description>
     </field>
     <field keyName="orgSlug" type="input">
@@ -40,7 +40,7 @@
         <language value="en-US">Organization Slug</language>
       </label>
       <description>
-        <language value="en-US">Optional multi-tenant organization slug (leave blank for single-tenant servers).</language>
+        <language value="en-US">Organization slug for hallbeacon.app (for example lbc). Leave blank only on a legacy single-tenant server. Pairing codes are short-lived and are not an MDM key; use orgSlug plus roomId for unattended installs.</language>
       </description>
     </field>
     <field keyName="roomId" type="input">
@@ -48,7 +48,7 @@
         <language value="en-US">Room ID</language>
       </label>
       <description>
-        <language value="en-US">Exact Room ID to display on this iPad (must match a room in /api/state).</language>
+        <language value="en-US">Exact Room ID to display. On HallBeacon this is the room in /d/&lt;orgSlug&gt;/&lt;roomId&gt;. On a legacy single-tenant server it is the room query used by /?room=.</language>
       </description>
     </field>
     <field keyName="locked" type="checkbox">

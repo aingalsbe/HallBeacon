@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from flask import Flask, g, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, redirect, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.config import load_config, validate_security_config
@@ -18,6 +18,7 @@ from app.routes.themes import themes_bp
 from app.routes.users import users_bp
 from app.security import apply_security_headers
 from app.services.users import bootstrap_initial_admin
+from app.branding import tenant_index_html
 from app.tenants import get_tenant, tenant_paths
 
 
@@ -68,6 +69,7 @@ def create_app(test_config=None) -> Flask:
         db_path=app.config["DB_PATH"],
         legacy_json_path=app.config.get("LEGACY_JSON_PATH"),
         default_timezone=app.config["CHURCH_TIMEZONE"],
+        seed_sample=not bool(app.config.get("MULTI_TENANT_ONLY")),
     )
 
     conn = connect(app.config["DB_PATH"])
@@ -95,6 +97,32 @@ def create_app(test_config=None) -> Flask:
         g.tenant_assets_dir = assets_dir
         return None
 
+    @app.before_request
+    def guard_multi_tenant_only():
+        if not app.config.get("MULTI_TENANT_ONLY"):
+            return None
+        path = request.path or ""
+        if path == "/manifest.webmanifest":
+            return send_from_directory(
+                app.static_folder,
+                "manifest.hallbeacon.webmanifest",
+                mimetype="application/manifest+json",
+            )
+        if path == "/index.html":
+            return redirect("/", code=302)
+        if g.get("tenant_slug"):
+            return None
+        if not path.startswith("/api/"):
+            return None
+        if path in ("/api/health", "/api/pair") or path.startswith("/api/tenants/"):
+            return None
+        return jsonify(
+            {
+                "error": "Organization context is required.",
+                "hint": "Use /a/<org_slug>, /d/<org_slug>/<room_id>, or /api/t/<org_slug>/...",
+            }
+        ), 404
+
     app.teardown_appcontext(close_db)
     app.after_request(apply_security_headers)
 
@@ -110,8 +138,13 @@ def create_app(test_config=None) -> Flask:
     app.register_blueprint(settings_bp)
     app.register_blueprint(themes_bp)
 
+    # Fail fast if tenant shell branding replacements drift from index.html.
+    app.config["TENANT_INDEX_HTML"] = tenant_index_html()
+
     @app.route("/")
     def index():
+        if app.config.get("MULTI_TENANT_ONLY"):
+            return send_from_directory(app.static_folder, "hallbeacon.html")
         return send_from_directory(app.static_folder, "index.html")
 
     return app

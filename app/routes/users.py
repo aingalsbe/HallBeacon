@@ -253,7 +253,11 @@ def issue_recovery_link(user_id: int):
     base_url = str(current_app.config.get("APP_BASE_URL") or "").strip().rstrip("/")
     if not base_url:
         base_url = request.url_root.rstrip("/")
-    reset_url = f"{base_url}/?reset={raw_token}"
+    tenant_slug = g.get("tenant_slug")
+    if tenant_slug:
+        reset_url = f"{base_url}/a/{tenant_slug}?reset={raw_token}"
+    else:
+        reset_url = f"{base_url}/?reset={raw_token}"
 
     smtp_ready = is_smtp_configured(current_app.config)
     email_sent = False

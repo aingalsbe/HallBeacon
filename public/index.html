@@ -18,8 +18,9 @@
   <header id="topHeader" class="bg-slate-900/90 border-b border-slate-800 px-4 py-3">
     <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <a id="headerLogoPlate" href="/" class="inline-flex items-center shrink-0" title="Lenexa Baptist Church — Classroom Door Display">
-          <img src="/assets/LBC-logo-white.png" alt="Lenexa Baptist Church" class="h-8 sm:h-10 lg:h-11 w-auto max-w-[42vw] sm:max-w-none object-contain" />
+        <a id="headerLogoPlate" href="/" class="inline-flex items-center gap-2 shrink-0" title="Lenexa Baptist Church — Classroom Door Display">
+          <img id="headerLogo" src="/assets/LBC-logo-white.png" alt="Lenexa Baptist Church" class="h-8 sm:h-10 lg:h-11 w-auto max-w-[42vw] sm:max-w-none object-contain" />
+          <span id="headerOrgName" class="hidden text-sm sm:text-base font-semibold text-slate-200 max-w-xs"></span>
         </a>
         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
           Live Sync
@@ -765,7 +766,7 @@
 
               <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                 <input id="themeReplaceChurchLogoCheck" type="checkbox" class="accent-indigo-500" />
-                <span>Replace LBC church logo with Event Logo when an Event Logo graphic is uploaded</span>
+                <span id="replaceChurchLogoLabel">Replace LBC church logo with Event Logo when an Event Logo graphic is uploaded</span>
               </label>
 
               <div id="themeExtractedWrap" class="hidden space-y-2 pt-1">
@@ -1075,7 +1076,7 @@
               </div>
             </div>
             <label class="block text-xs text-slate-400">
-              <span class="block mb-1.5 text-slate-300">Church Timezone</span>
+              <span id="churchTzLabel" class="block mb-1.5 text-slate-300">Church Timezone</span>
               <select id="churchTzSelect" class="w-full bg-slate-800 text-slate-100 text-sm rounded-xl px-3 py-2 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="America/Chicago">America/Chicago (Central — Lenexa, KS)</option>
                 <option value="America/New_York">America/New_York (Eastern)</option>
@@ -1086,7 +1087,7 @@
           </div>
           <label class="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-300 cursor-pointer pt-1">
             <input id="showLogoCheck" type="checkbox" checked class="accent-indigo-500" />
-            <span>Show LBC Church Logo (app header &amp; door displays)</span>
+            <span id="showLogoLabel">Show LBC Church Logo (app header &amp; door displays)</span>
           </label>
         </div>
 

@@ -12,5 +12,6 @@ services:
       APP_ENV: "${APP_ENV:-development}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       CHURCH_TIMEZONE: "${CHURCH_TIMEZONE:-America/Chicago}"
+      MULTI_TENANT_ONLY: "${MULTI_TENANT_ONLY:-false}"
     volumes:
       - ./data:/app/data

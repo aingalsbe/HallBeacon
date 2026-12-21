@@ -98,6 +98,8 @@ def load_config(overrides=None):
         "DB_PATH": db_path,
         "LEGACY_JSON_PATH": legacy_json_path,
         "CHURCH_TIMEZONE": os.environ.get("CHURCH_TIMEZONE", "America/Chicago"),
+        # false: legacy single-tenant root (lbcsigns.hipfog.com). true: HallBeacon entry page.
+        "MULTI_TENANT_ONLY": _parse_bool(os.environ.get("MULTI_TENANT_ONLY"), default=False),
         "BUILD_ID": os.environ.get("BUILD_ID", "v1.1.0"),
         "MAX_CONTENT_LENGTH": 10 * 1024 * 1024,
         "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", "").strip(),
@@ -126,6 +128,8 @@ def load_config(overrides=None):
                 config["SESSION_COOKIE_SECURE"] = config["APP_ENV"] == "production"
         if "COOKIE_SECURE" in overrides:
             config["SESSION_COOKIE_SECURE"] = _parse_bool(overrides["COOKIE_SECURE"])
+        if "MULTI_TENANT_ONLY" in overrides:
+            config["MULTI_TENANT_ONLY"] = _parse_bool(overrides["MULTI_TENANT_ONLY"])
 
     return config
 

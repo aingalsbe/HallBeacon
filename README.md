@@ -2,8 +2,10 @@
 
 A production-ready, Dockerized digital signage web app for **Lenexa Baptist Church** that turns weekly `.xlsx` / `.csv` schedules into live, color-coded classroom door signs for 30+ wall-mounted iPads.
 
-- **Live URL:** `https://lbcsigns.hipfog.com`
-- **iPad Kiosk URL Pattern:** `https://lbcsigns.hipfog.com/?room=<ROOM_ID>&kiosk=1` (e.g. `/?room=WC%20101&kiosk=1`)
+- **Live URL (single-tenant):** `https://lbcsigns.hipfog.com` with `MULTI_TENANT_ONLY=false` (the default)
+- **HallBeacon (multi-tenant):** `https://hallbeacon.app` with `MULTI_TENANT_ONLY=true` — `/` is the HallBeacon entry page, displays live at `/d/<org_slug>/<room_id>`, and admin lives at `/a/<org_slug>`
+- **iPad Kiosk URL Pattern (legacy):** `https://lbcsigns.hipfog.com/?room=<ROOM_ID>&kiosk=1` (e.g. `/?room=WC%20101&kiosk=1`)
+- **iPad app:** HallBeacon (`apple/`) defaults to `https://hallbeacon.app` and pairs with a 6-digit code, a `/d/<org_slug>/<room_id>` link, or manual setup. See [Apple app setup](docs/apple-app-setup.md).
 - **Project Documentation:**
   - [Changelog](CHANGELOG.md)
   - [Requirements](docs/requirements.md)
@@ -35,6 +37,8 @@ cp .env.example .env
 docker compose up -d --build
 ```
 Open `http://localhost:8080` (sign in with username `admin` and your configured password) and verify `http://localhost:8080/api/health`.
+
+Leave `MULTI_TENANT_ONLY` unset or `false` for this single-tenant checkout. Set `MULTI_TENANT_ONLY=true` only on the HallBeacon deployment (`https://hallbeacon.app`), where `/` is the entry page and organization routes are `/a/<slug>` and `/d/<slug>/<room_id>`. Turning the flag on does not delete an existing `lbcsigns.db`; it stops `/` and unscoped APIs from reading it.
 
 ## Running Automated Tests
 ```bash

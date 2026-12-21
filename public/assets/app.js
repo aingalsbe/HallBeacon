@@ -45,6 +45,76 @@ const PATH_ADMIN_MATCH = window.location.pathname.match(/^\/a\/([^/]+)(?:\/admin
 const TENANT_SLUG = PATH_DISPLAY_MATCH
   ? decodeURIComponent(PATH_DISPLAY_MATCH[1])
   : (PATH_ADMIN_MATCH ? decodeURIComponent(PATH_ADMIN_MATCH[1]) : '');
+const NEUTRAL_BRANDING = Boolean(TENANT_SLUG);
+const BRAND_LOGO_ON_DARK = NEUTRAL_BRANDING ? '/assets/hallbeacon-mark-on-dark.svg' : '/assets/LBC-logo-white.png';
+const BRAND_LOGO_ON_LIGHT = NEUTRAL_BRANDING ? '/assets/hallbeacon-mark-on-light.svg' : '/assets/LBC-logo.png';
+const BRAND_PRODUCT_NAME = NEUTRAL_BRANDING ? 'HallBeacon' : 'LBC Classroom Signs';
+
+function brandLogoSrc(isLightSurface) {
+  return isLightSurface ? BRAND_LOGO_ON_LIGHT : BRAND_LOGO_ON_DARK;
+}
+
+function applyNeutralBranding() {
+  if (!NEUTRAL_BRANDING) return;
+  document.documentElement.dataset.brand = 'hallbeacon';
+  document.title = 'HallBeacon';
+  const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+  if (appleTitle) appleTitle.setAttribute('content', 'HallBeacon');
+  const headerLogo = document.getElementById('headerLogo');
+  if (headerLogo) {
+    headerLogo.setAttribute('src', BRAND_LOGO_ON_DARK);
+    headerLogo.alt = 'HallBeacon';
+  }
+  const plate = document.getElementById('headerLogoPlate');
+  if (plate) plate.title = 'HallBeacon';
+  const displayLogo = document.getElementById('displayLogo');
+  if (displayLogo) {
+    displayLogo.setAttribute('src', BRAND_LOGO_ON_DARK);
+    displayLogo.alt = 'HallBeacon';
+  }
+  const mini = document.getElementById('themeMiniLogo');
+  if (mini) {
+    mini.setAttribute('src', BRAND_LOGO_ON_DARK);
+    mini.alt = 'HallBeacon';
+  }
+  const showLogoLabel = document.getElementById('showLogoLabel');
+  if (showLogoLabel) showLogoLabel.textContent = 'Show Organization Logo (app header & door displays)';
+  const replaceLabel = document.getElementById('replaceChurchLogoLabel');
+  if (replaceLabel) {
+    replaceLabel.textContent = 'Replace organization logo with Event Logo when an Event Logo graphic is uploaded';
+  }
+  const tzLabel = document.getElementById('churchTzLabel');
+  if (tzLabel) tzLabel.textContent = 'Timezone';
+  const chicago = document.querySelector('#churchTzSelect option[value="America/Chicago"]');
+  if (chicago) chicago.textContent = 'America/Chicago (Central)';
+  const touchIcon = document.querySelector('link[rel="apple-touch-icon"]');
+  if (touchIcon) touchIcon.setAttribute('href', '/assets/hallbeacon-touch.png');
+  const manifest = document.querySelector('link[rel="manifest"]');
+  if (manifest) manifest.setAttribute('href', '/manifest.hallbeacon.webmanifest');
+}
+
+async function loadTenantBrand() {
+  if (!TENANT_SLUG) return;
+  try {
+    const res = await fetch(`/api/tenants/${encodeURIComponent(TENANT_SLUG)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const name = String((data && data.name) || '').trim();
+    if (!name) return;
+    const nameEl = document.getElementById('headerOrgName');
+    if (nameEl) {
+      nameEl.textContent = name;
+      nameEl.classList.remove('hidden');
+    }
+    const plate = document.getElementById('headerLogoPlate');
+    if (plate) plate.title = `${name} — HallBeacon`;
+    document.title = `${name} · HallBeacon`;
+    const headerLogo = document.getElementById('headerLogo');
+    if (headerLogo) headerLogo.alt = name;
+    const displayLogo = document.getElementById('displayLogo');
+    if (displayLogo) displayLogo.alt = name;
+  } catch (err) {}
+}
 const STATE_CACHE_KEY = TENANT_SLUG
   ? `hallbeacon_cached_state_${TENANT_SLUG}_v1`
   : 'lbc_signs_cached_state_v1';
@@ -800,7 +870,7 @@ function applyDisplayTheme(activeRoomTheme = null) {
     const hideChurchLogo = !showLogo || (hasEventLogo && Boolean(activeRoomTheme.replaceChurchLogo));
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) {
-      const desiredSrc = isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+      const desiredSrc = brandLogoSrc(isLightCanvas);
       if (displayLogo.getAttribute('src') !== desiredSrc) {
         displayLogo.setAttribute('src', desiredSrc);
       }
@@ -907,7 +977,7 @@ function applyDisplayTheme(activeRoomTheme = null) {
     const showLogo = appSettings.showLogo !== false;
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) {
-      const desiredSrc = isLight ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png';
+      const desiredSrc = brandLogoSrc(isLight);
       if (displayLogo.getAttribute('src') !== desiredSrc) {
         displayLogo.setAttribute('src', desiredSrc);
       }
@@ -2761,7 +2831,7 @@ document.getElementById('createUserForm').addEventListener('submit', async (e) =
   }
   const baseUrl = window.location.origin;
   lastCreatedUserHandoff =
-    `LBC Classroom Signs Admin Access (${baseUrl})\nUsername: ${data.user.username}\nTemporary Password: ${password}\nYou will be asked to choose a new password when you sign in.`;
+    `${BRAND_PRODUCT_NAME} Admin Access (${baseUrl})\nUsername: ${data.user.username}\nTemporary Password: ${password}\nYou will be asked to choose a new password when you sign in.`;
   document.getElementById('newUserHandoffText').textContent = `Username: ${data.user.username} · Temp Password: ${password}`;
   document.getElementById('newUserHandoffBox').classList.remove('hidden');
 
@@ -3002,7 +3072,7 @@ async function saveAppSettings(changes, msg) {
 document.getElementById('themeDarkBtn').addEventListener('click', () => saveAppSettings({ theme: 'dark' }, 'Door Display theme set to Dark (default).'));
 document.getElementById('themeLightBtn').addEventListener('click', () => saveAppSettings({ theme: 'light' }, 'Door Display theme set to Light (warm off-white).'));
 document.getElementById('churchTzSelect').addEventListener('change', (e) => saveAppSettings({ timezone: e.target.value }, `Church timezone set to ${e.target.value}.`));
-document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `Church logo ${e.target.checked ? 'enabled' : 'hidden'} across header & door displays.`));
+document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `${NEUTRAL_BRANDING ? 'Organization logo' : 'Church logo'} ${e.target.checked ? 'enabled' : 'hidden'} across header & door displays.`));
 
 // Settings: Overnight Screen Schedule & Admin Override
 function refreshOvernightRowUI(day) {
@@ -4294,7 +4364,7 @@ function renderThemeLivePreview() {
   const isLightCanvas = hexToLuminance(pageBg) > 0.42;
   const eventLogoUrl = getThemeSlotUrl('logo');
   const replaceChurchLogo = document.getElementById('themeReplaceChurchLogoCheck').checked;
-  miniLogo.setAttribute('src', isLightCanvas ? '/assets/LBC-logo.png' : '/assets/LBC-logo-white.png');
+  miniLogo.setAttribute('src', brandLogoSrc(isLightCanvas));
   miniLogo.classList.toggle('hidden', Boolean(eventLogoUrl && replaceChurchLogo));
   if (miniEventLogo) {
     if (eventLogoUrl) {
@@ -5034,6 +5104,7 @@ document.getElementById('unarchiveThemeForm').addEventListener('submit', async (
 });
 
 (async function init() {
+  applyNeutralBranding();
   setupNoAutofillGuards();
   setupCollapsiblePanels();
   const params = new URLSearchParams(window.location.search);
@@ -5042,7 +5113,7 @@ document.getElementById('unarchiveThemeForm').addEventListener('submit', async (
     setLiveClock(true);
     setKioskMode(true, { hideExit: true });
   }
-  await Promise.all([checkAuthStatus(), fetchServerState(true)]);
+  await Promise.all([checkAuthStatus(), fetchServerState(true), loadTenantBrand()]);
   if (resetToken && params.get('kiosk') !== '1') {
     await startPasswordRecoveryFlow(resetToken);
   }

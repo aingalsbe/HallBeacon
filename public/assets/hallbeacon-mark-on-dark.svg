@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72" role="img" aria-label="HallBeacon">
+  <title>HallBeacon</title>
+  <g fill="none" stroke="none">
+    <polygon points="58,30 118,16 118,28" fill="#fbbf24" opacity="0.55"/>
+    <polygon points="58,34 108,40 108,50" fill="#7dd3fc" opacity="0.4"/>
+    <path d="M28 62 L36 30 H52 L60 62 Z" fill="#f8fafc"/>
+    <path d="M34 30 H54 L50 24 H38 Z" fill="#e2e8f0"/>
+    <rect x="38" y="24" width="12" height="8" rx="1.2" fill="#0f172a"/>
+    <circle cx="44" cy="28" r="2.3" fill="#fbbf24"/>
+    <rect x="42.4" y="16" width="3.2" height="8" rx="0.6" fill="#f8fafc"/>
+    <rect x="32" y="60" width="24" height="4" rx="1" fill="#cbd5e1"/>
+  </g>
+  <text x="132" y="46" fill="#f8fafc" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="32" font-weight="700">HallBeacon</text>
+</svg>
