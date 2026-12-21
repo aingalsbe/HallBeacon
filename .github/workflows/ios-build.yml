@@ -1,0 +1,34 @@
+name: HallBeacon iOS Build
+
+on:
+  push:
+    branches:
+      - main
+      - feat/hallbeacon-apple-app
+    paths:
+      - "apple/HallBeacon/**"
+      - ".github/workflows/ios-build.yml"
+
+jobs:
+  build-check:
+    name: Simulator Compile Check
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: apple/HallBeacon
+        run: xcodegen generate
+
+      - name: Build for iOS Simulator (unsigned)
+        working-directory: apple/HallBeacon
+        run: |
+          xcodebuild build \
+            -project HallBeacon.xcodeproj \
+            -scheme HallBeacon \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
