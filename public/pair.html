@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-title" content="HallBeacon" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Pair a Display · HallBeacon</title>
+  <link rel="manifest" href="/manifest.hallbeacon.webmanifest" />
+  <link rel="apple-touch-icon" href="/assets/hallbeacon-touch.png" />
+  <link rel="stylesheet" href="/assets/hallbeacon-public.css" />
+</head>
+<body>
+  <main class="wrap">
+    <section class="card">
+      <a class="brand" href="/">
+        <img src="/assets/hallbeacon-mark-on-dark.svg" alt="HallBeacon" />
+      </a>
+      <div class="kicker">Pair a display</div>
+      <h1>Enter your 6-digit code.</h1>
+      <p class="lede">
+        In the organization admin, open a room and create a pairing code.
+        Codes expire after a few minutes. The HallBeacon iPad app can scan this page or type the same code.
+      </p>
+
+      <form id="pairForm" class="panel panel-flat">
+        <label class="field">
+          Pairing code
+          <input id="pairCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" placeholder="123456" maxlength="12" required />
+        </label>
+        <button class="btn btn-primary" type="submit">Pair Display</button>
+      </form>
+      <p id="pairError" class="error" hidden></p>
+      <div id="pairResult" class="result" hidden></div>
+
+      <div class="panel">
+        <h2>Open an organization</h2>
+        <p class="hint">Staff can also go straight to the admin portal with an organization slug.</p>
+        <form id="orgForm">
+          <label class="field">
+            Organization slug
+            <input id="orgSlug" name="org" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="grace" required />
+          </label>
+          <button class="btn btn-ghost" type="submit">Open Admin Portal</button>
+        </form>
+        <p id="orgError" class="error" hidden></p>
+      </div>
+
+      <div class="footer">
+        <a href="/">HallBeacon home</a>
+        <span>Codes are single-use windows, not passwords.</span>
+      </div>
+    </section>
+  </main>
+  <script src="/assets/hallbeacon-public.js" defer></script>
+</body>
+</html>

@@ -13,19 +13,29 @@ struct ServerHealthInfo {
     let stateVersion: Int
 }
 
+struct PairingResolution {
+    let orgSlug: String
+    let orgName: String
+    let roomId: String
+    let displayPath: String
+}
+
 enum StateClientError: LocalizedError {
     case invalidURL
     case badResponse(Int)
     case decodingFailed
+    case serverMessage(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidURL:
             return "Please enter a valid https:// server URL."
         case .badResponse(let code):
-            return "Server returned HTTP \(code)."
+            return "Server returned HTTP \(code). Check the server URL, organization slug, or pairing code."
         case .decodingFailed:
-            return "Unable to read room list from server."
+            return "Unable to read the HallBeacon response."
+        case .serverMessage(let message):
+            return message
         }
     }
 }
@@ -90,7 +100,7 @@ final class StateClient {
             throw StateClientError.decodingFailed
         }
         guard (200...299).contains(http.statusCode) else {
-            throw StateClientError.badResponse(http.statusCode)
+            throw Self.errorFrom(data: data, status: http.statusCode)
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let roomsMap = json["roomsMap"] as? [String: [String: Any]] else {
@@ -111,11 +121,52 @@ final class StateClient {
         }
     }
 
+    func resolvePairingCode(baseURL: URL, code: String) async throws -> PairingResolution {
+        let digits = code.filter(\.isNumber)
+        guard digits.count == 6 else {
+            throw StateClientError.serverMessage("Enter the 6-digit pairing code from your organization admin.")
+        }
+        let endpoint = baseURL.appendingPathComponent("api").appendingPathComponent("pair")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["code": digits])
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw StateClientError.decodingFailed
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw Self.errorFrom(data: data, status: http.statusCode)
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let orgSlug = json["orgSlug"] as? String, !orgSlug.isEmpty,
+              let roomId = json["roomId"] as? String, !roomId.isEmpty else {
+            throw StateClientError.decodingFailed
+        }
+        let orgName = (json["orgName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? orgSlug
+        let displayPath = (json["displayUrl"] as? String) ?? "/d/\(orgSlug)/\(roomId)"
+        return PairingResolution(orgSlug: orgSlug, orgName: orgName, roomId: roomId, displayPath: displayPath)
+    }
+
+    private static func errorFrom(data: Data, status: Int) -> StateClientError {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let message = json["error"] as? String {
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return .serverMessage(trimmed)
+            }
+        }
+        return .badResponse(status)
+    }
+
     static var demoRooms: [RoomItem] {
         [
-            RoomItem(id: "WC 101", name: "Worship Center 101", note: "Preschool & Early Childhood", defaultAgeGroupId: "preschool"),
-            RoomItem(id: "204", name: "Room 204", note: "Elementary 1st–3rd Grade", defaultAgeGroupId: "elementary"),
-            RoomItem(id: "310", name: "Student Commons 310", note: "Middle School Ministry", defaultAgeGroupId: "students"),
+            RoomItem(id: "101", name: "Room 101", note: "Community room", defaultAgeGroupId: "adults"),
+            RoomItem(id: "204", name: "Room 204", note: "Classroom", defaultAgeGroupId: "kids"),
+            RoomItem(id: "310", name: "Room 310", note: "Meeting room", defaultAgeGroupId: "students"),
         ]
     }
 }

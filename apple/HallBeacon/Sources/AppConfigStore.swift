@@ -27,6 +27,9 @@ final class AppConfigStore: ObservableObject {
     @Published private(set) var managedAdminPin: String?
     @Published private(set) var useASAM: Bool = false
 
+    static let defaultServerURL = "https://hallbeacon.app"
+
+    @Published var pairedOrgName: String = ""
     @Published var rooms: [RoomItem] = []
     @Published var healthInfo: ServerHealthInfo?
     @Published var isLoadingRooms = false
@@ -37,7 +40,7 @@ final class AppConfigStore: ObservableObject {
     private var managedObserver: NSObjectProtocol?
 
     init() {
-        self.serverURLInput = defaults.string(forKey: Keys.serverURL) ?? ""
+        self.serverURLInput = defaults.string(forKey: Keys.serverURL) ?? Self.defaultServerURL
         self.orgSlugInput = defaults.string(forKey: Keys.orgSlug) ?? ""
         self.selectedRoomId = defaults.string(forKey: Keys.roomId) ?? ""
         self.isLocked = defaults.bool(forKey: Keys.isLocked)
@@ -71,7 +74,18 @@ final class AppConfigStore: ObservableObject {
             return managedServerURL
         }
         let local = serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        return local.isEmpty ? "https://hallbeacon.app" : local
+        return local.isEmpty ? Self.defaultServerURL : local
+    }
+
+    /// First launch should not call the multi-tenant root (`/api/state` is not a room list).
+    /// Returning iPads, MDM, an organization slug, or demo mode reconnect on their own.
+    var shouldAutoConnect: Bool {
+        if isDemoMode { return true }
+        if managedServerURL != nil { return true }
+        if let managedRoomId, !managedRoomId.isEmpty { return true }
+        if defaults.object(forKey: Keys.serverURL) != nil { return true }
+        if !orgSlugInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return false
     }
 
     var effectiveOrgSlug: String {
@@ -165,7 +179,7 @@ final class AppConfigStore: ObservableObject {
         isDemoMode = true
         defaults.set(true, forKey: Keys.isDemoMode)
         rooms = StateClient.demoRooms
-        selectedRoomId = rooms.first?.id ?? "WC 101"
+        selectedRoomId = rooms.first?.id ?? "101"
         connectionError = nil
     }
 
@@ -173,6 +187,38 @@ final class AppConfigStore: ObservableObject {
         isDemoMode = false
         defaults.set(false, forKey: Keys.isDemoMode)
         rooms = []
+    }
+
+    func pairWithCode(_ raw: String) async -> Bool {
+        if let managedRoomId, !managedRoomId.isEmpty {
+            connectionError = "This iPad's room is assigned by Apple Business Manager."
+            return false
+        }
+        if let managedOrgSlug, !managedOrgSlug.isEmpty {
+            connectionError = "This iPad's organization is assigned by Apple Business Manager."
+            return false
+        }
+        guard let baseURL = StateClient.normalizeBaseURL(effectiveServerURLString) else {
+            connectionError = StateClientError.invalidURL.localizedDescription
+            return false
+        }
+        do {
+            let resolved = try await client.resolvePairingCode(baseURL: baseURL, code: raw)
+            isDemoMode = false
+            defaults.set(false, forKey: Keys.isDemoMode)
+            if managedServerURL == nil {
+                serverURLInput = effectiveServerURLString
+            }
+            orgSlugInput = resolved.orgSlug
+            selectedRoomId = resolved.roomId
+            pairedOrgName = resolved.orgName
+            await fetchRooms()
+            selectedRoomId = resolved.roomId
+            return true
+        } catch {
+            connectionError = error.localizedDescription
+            return false
+        }
     }
 
     func applyScannedPairingPayload(_ raw: String) async -> Bool {
@@ -185,6 +231,9 @@ final class AppConfigStore: ObservableObject {
             if let org = json["orgSlug"] as? String {
                 orgSlugInput = org
             }
+            if let code = json["code"] as? String, !code.isEmpty {
+                return await pairWithCode(code)
+            }
             if let room = json["roomId"] as? String, !room.isEmpty {
                 selectedRoomId = room
             }
@@ -192,6 +241,12 @@ final class AppConfigStore: ObservableObject {
             defaults.set(false, forKey: Keys.isDemoMode)
             await fetchRooms()
             return true
+        }
+
+        let digits = trimmed.filter(\.isNumber)
+        let compact = trimmed.filter { !$0.isWhitespace && $0 != "-" }
+        if digits.count == 6 && !compact.isEmpty && compact.allSatisfy(\.isNumber) {
+            return await pairWithCode(digits)
         }
 
         if let url = URL(string: trimmed),
@@ -205,8 +260,18 @@ final class AppConfigStore: ObservableObject {
             let pathParts = url.pathComponents.filter { $0 != "/" }
             if pathParts.count >= 3 && pathParts[0] == "d" {
                 orgSlugInput = pathParts[1]
-                selectedRoomId = pathParts[2]
-            } else if let roomQuery = components.queryItems?.first(where: { $0.name == "room" })?.value {
+                selectedRoomId = pathParts.dropFirst(2).joined(separator: "/")
+                isDemoMode = false
+                defaults.set(false, forKey: Keys.isDemoMode)
+                await fetchRooms()
+                return true
+            }
+            if pathParts.first == "pair",
+               let code = components.queryItems?.first(where: { $0.name == "code" })?.value,
+               !code.isEmpty {
+                return await pairWithCode(code)
+            }
+            if let roomQuery = components.queryItems?.first(where: { $0.name == "room" })?.value, !roomQuery.isEmpty {
                 orgSlugInput = ""
                 selectedRoomId = roomQuery
             }
@@ -312,7 +377,7 @@ final class AppConfigStore: ObservableObject {
             <div class="body">
               <div class="label">Now In Session · 9:30 AM – 10:45 AM</div>
               <div class="title">\(room.note.isEmpty ? "Sunday Morning Class" : room.note)</div>
-              <div class="sub">HallBeacon Preview · Hold bottom-left corner for 3s to unlock App Management</div>
+              <div class="sub">HallBeacon Preview · Hold the bottom-left corner for 2 seconds, or tap it 5 times, to unlock</div>
               <div class="progress-track"><div class="progress-fill"></div></div>
             </div>
             <div class="footer">

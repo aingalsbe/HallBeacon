@@ -5,6 +5,8 @@ struct RoomSetupView: View {
 
     @State private var searchQuery = ""
     @State private var newPinInput = ""
+    @State private var pairingCode = ""
+    @State private var isPairing = false
     @State private var showQRScanner = false
     @State private var scanErrorAlert = false
 
@@ -21,14 +23,25 @@ struct RoomSetupView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Text("HallBeacon shows a live classroom door sign on this iPad. Pair with a code from your organization, scan a setup QR code, or preview the built-in demo. No account is required to try the demo.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
                 if store.isManagedByMDM {
                     Section {
                         Label("Managed by Apple Business Manager / MDM", systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.blue)
+                        if let managed = store.managedServerURL, !managed.isEmpty {
+                            Text(managed)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
-                Section("Server Connection") {
+                Section("Pair this iPad") {
                     if store.isDemoMode {
                         HStack {
                             Label("Demo Mode Active", systemImage: "sparkles")
@@ -40,29 +53,24 @@ struct RoomSetupView: View {
                             .buttonStyle(.bordered)
                         }
                     } else {
-                        TextField("Server URL (e.g. https://lbcsigns.hipfog.com)", text: $store.serverURLInput)
-                            .keyboardType(.URL)
+                        TextField("6-digit pairing code", text: $pairingCode)
+                            .keyboardType(.numberPad)
                             .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .disabled(store.managedServerURL != nil)
+                            .disabled(store.managedRoomId != nil || isPairing)
 
-                        TextField("Organization Slug (optional, for hallbeacon.app)", text: $store.orgSlugInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .disabled(store.managedOrgSlug != nil)
+                        Button {
+                            Task { await submitPairingCode() }
+                        } label: {
+                            if isPairing {
+                                ProgressView()
+                            } else {
+                                Label("Pair Display", systemImage: "link")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPairing)
 
                         HStack(spacing: 12) {
-                            Button {
-                                Task { await store.fetchRooms() }
-                            } label: {
-                                if store.isLoadingRooms {
-                                    ProgressView()
-                                } else {
-                                    Label("Load Rooms", systemImage: "arrow.clockwise")
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-
                             Button {
                                 showQRScanner = true
                             } label: {
@@ -75,6 +83,46 @@ struct RoomSetupView: View {
                             }
                             .buttonStyle(.bordered)
                         }
+
+                        Text("Pairing codes come from the organization admin and expire quickly. A QR code can be a display link (/d/organization/room), a /pair?code= link, or a 6-digit code.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if !store.pairedOrgName.isEmpty && !store.isDemoMode {
+                        Text("Paired with \(store.pairedOrgName)")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                }
+
+                Section("Server Connection") {
+                    if !store.isDemoMode {
+                        TextField(AppConfigStore.defaultServerURL, text: $store.serverURLInput)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(store.managedServerURL != nil)
+
+                        TextField("Organization slug (required on hallbeacon.app)", text: $store.orgSlugInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(store.managedOrgSlug != nil)
+
+                        Button {
+                            Task { await store.fetchRooms() }
+                        } label: {
+                            if store.isLoadingRooms {
+                                ProgressView()
+                            } else {
+                                Label("Load Rooms", systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Text("Leave the organization slug blank only for a legacy single-tenant server. HallBeacon uses the slug in /d/<slug>/<room>.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
                     if let health = store.healthInfo, health.ok, !store.isDemoMode {
@@ -92,7 +140,9 @@ struct RoomSetupView: View {
 
                 Section("Select Classroom") {
                     if store.rooms.isEmpty {
-                        Text("Tap Load Rooms (or Try Demo) to view available rooms.")
+                        Text(store.isDemoMode
+                             ? "Choose a sample room below."
+                             : "Pair a code, load rooms, or try the demo to see classrooms.")
                             .foregroundStyle(.secondary)
                     } else {
                         TextField("Search rooms...", text: $searchQuery)
@@ -154,7 +204,7 @@ struct RoomSetupView: View {
             }
             .navigationTitle("HallBeacon Setup")
             .task {
-                if store.rooms.isEmpty && (!store.serverURLInput.isEmpty || store.managedServerURL != nil || store.isDemoMode) {
+                if store.shouldAutoConnect {
                     await store.fetchRooms()
                 }
             }
@@ -171,8 +221,17 @@ struct RoomSetupView: View {
             .alert("Invalid QR Code", isPresented: $scanErrorAlert) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("The scanned QR code did not contain a valid HallBeacon server URL or pairing payload.")
+                Text("The scanned code was not a HallBeacon display link, pairing code, or setup payload.")
             }
+        }
+    }
+
+    private func submitPairingCode() async {
+        isPairing = true
+        defer { isPairing = false }
+        let ok = await store.pairWithCode(pairingCode)
+        if ok {
+            pairingCode = ""
         }
     }
 }

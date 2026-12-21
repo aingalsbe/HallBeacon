@@ -545,7 +545,12 @@ def _seed_from_payload(conn: sqlite3.Connection, payload: dict, source: str = "u
         )
 
 
-def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezone: str = "America/Chicago"):
+def init_db(
+    db_path: Path,
+    legacy_json_path: Path | None = None,
+    default_timezone: str = "America/Chicago",
+    seed_sample: bool = True,
+):
     conn = connect(db_path)
     migrated_backup_needed = False
     try:
@@ -630,7 +635,9 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
             if not initialized:
                 room_count = conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0]
                 class_count = conn.execute("SELECT COUNT(*) FROM classes").fetchone()[0]
-                if room_count == 0 and class_count == 0:
+                # seed_sample is False for the registry DB when MULTI_TENANT_ONLY is on,
+                # so a fresh HallBeacon boot does not create the legacy 101/102/105/204 sample.
+                if seed_sample and room_count == 0 and class_count == 0:
                     if legacy_json_path and Path(legacy_json_path).exists():
                         with Path(legacy_json_path).open("r", encoding="utf-8") as fh:
                             legacy_payload = json.load(fh)

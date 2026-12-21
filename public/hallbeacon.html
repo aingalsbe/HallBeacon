@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="HallBeacon" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>HallBeacon</title>
+  <link rel="manifest" href="/manifest.hallbeacon.webmanifest" />
+  <link rel="apple-touch-icon" href="/assets/hallbeacon-touch.png" />
+  <link rel="stylesheet" href="/assets/hallbeacon-public.css" />
+</head>
+<body>
+  <main class="wrap">
+    <section class="card">
+      <a class="brand" href="/">
+        <img src="/assets/hallbeacon-mark-on-dark.svg" alt="HallBeacon" />
+      </a>
+      <div class="kicker">Classroom door displays</div>
+      <h1>Live signs for every room.</h1>
+      <p class="lede">
+        HallBeacon keeps wall-mounted iPads in sync with your organization's schedule.
+        Pair a display, or open your organization's admin portal.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/pair">Pair a Display</a>
+      </div>
+
+      <div class="panel">
+        <h2>Organization admin</h2>
+        <p class="hint">Enter the slug for your organization. This opens <span>/a/your-slug</span>.</p>
+        <form id="orgForm">
+          <label class="field">
+            Organization slug
+            <input id="orgSlug" name="org" type="text" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="grace" required />
+          </label>
+          <button class="btn btn-ghost" type="submit">Open Admin Portal</button>
+        </form>
+        <p id="orgError" class="error" hidden></p>
+      </div>
+
+      <div class="footer">
+        <span>HallBeacon</span>
+        <a href="/pair">Have a pairing code?</a>
+      </div>
+    </section>
+  </main>
+  <script src="/assets/hallbeacon-public.js" defer></script>
+</body>
+</html>
