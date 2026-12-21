@@ -34,6 +34,9 @@ def load_session_user():
     if not user_id:
         g.current_user = None
         return None
+    if session.get("tenant_slug", "") != (g.get("tenant_slug") or ""):
+        g.current_user = None
+        return None
     db = get_db()
     row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     if not row or not row["is_active"]:
@@ -186,6 +189,7 @@ def login():
     session["user_id"] = fresh_user["id"]
     session["username"] = fresh_user["username"]
     session["role"] = fresh_user["role"]
+    session["tenant_slug"] = g.get("tenant_slug") or ""
     session["session_version"] = fresh_user["session_version"] if "session_version" in fresh_user.keys() else 1
     session.permanent = True
     csrf_token = rotate_csrf_token()

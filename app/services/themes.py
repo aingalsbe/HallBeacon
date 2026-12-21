@@ -10,6 +10,7 @@ import uuid
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from app.db import api_url
 from app.services.age_groups import (
     contrast_ratio,
     normalize_hex,
@@ -594,7 +595,7 @@ def serialize_theme_asset(row: sqlite3.Row) -> dict:
         "slot": row["slot"],
         "label": row["label"],
         "filename": row["filename"],
-        "url": f"/api/themes/assets/{row['filename']}",
+        "url": api_url(f"/api/themes/assets/{row['filename']}"),
         "sortOrder": row["sort_order"],
     }
 
@@ -664,7 +665,7 @@ def serialize_theme(
         "fontBody": fb["id"],
         "fontBodyStack": fb["stack"],
         "bgImageFilename": bg_filename,
-        "bgImageUrl": f"/api/themes/assets/{bg_filename}" if bg_filename else None,
+        "bgImageUrl": api_url(f"/api/themes/assets/{bg_filename}") if bg_filename else None,
         "logoImageUrl": logo_asset["url"] if logo_asset else None,
         "bannerImageUrl": banner_asset["url"] if banner_asset else None,
         "cornerImageUrl": corner_asset["url"] if corner_asset else None,

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, send_from_directory
 
-from app.db import bump_state_version, get_db, utc_now_iso, write_transaction
+from app.db import api_url, bump_state_version, get_db, get_theme_assets_dir, utc_now_iso, write_transaction
 from app.routes.auth import require_admin
 from app.services.age_groups import normalize_hex, pick_accessible_text_color
 from app.services.audit import log_audit
@@ -204,7 +204,7 @@ def _parse_theme_fields(db, body: dict, today_str: str, existing=None) -> tuple[
     if font_body not in FONT_PRESETS_MAP:
         return None, f"Invalid fontBody preset: {font_body!r}"
 
-    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    assets_dir = get_theme_assets_dir()
     if "assets" in body:
         assets_list, asset_err = _validate_theme_assets(body.get("assets") or [], assets_dir)
         if asset_err:
@@ -308,7 +308,7 @@ def list_themes():
 def serve_theme_asset(filename: str):
     if not ASSET_FILENAME_RE.match(filename or ""):
         return jsonify({"error": "Not found"}), 404
-    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    assets_dir = get_theme_assets_dir()
     resp = send_from_directory(str(assets_dir), filename, mimetype="image/webp")
     resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
@@ -328,7 +328,7 @@ def upload_theme_image():
     label = str(request.form.get("label") or default_label).strip()[:48] or default_label
     run_extract = str(request.form.get("extract") or "1").strip().lower() not in ("0", "false", "no")
 
-    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    assets_dir = get_theme_assets_dir()
     try:
         filename, webp_bytes, pil_img = process_and_save_theme_image(raw_bytes, assets_dir, slot=slot)
     except ThemeImageError as exc:
@@ -353,12 +353,12 @@ def upload_theme_image():
         {
             "ok": True,
             "bgImageFilename": filename,
-            "bgImageUrl": f"/api/themes/assets/{filename}",
+            "bgImageUrl": api_url(f"/api/themes/assets/{filename}"),
             "asset": {
                 "slot": slot,
                 "label": label,
                 "filename": filename,
-                "url": f"/api/themes/assets/{filename}",
+                "url": api_url(f"/api/themes/assets/{filename}"),
             },
             "suggestedPackage": suggested,
             "geminiConfigured": bool(gemini_key),
@@ -376,7 +376,7 @@ def extract_theme_package():
     if not isinstance(filenames, list) or not filenames:
         return jsonify({"error": "Provide at least one uploaded graphic filename."}), 400
 
-    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    assets_dir = get_theme_assets_dir()
     gemini_key = str(current_app.config.get("GEMINI_API_KEY") or "").strip()
     gemini_model = str(current_app.config.get("GEMINI_THEME_MODEL") or "gemini-4-hydrogen").strip()
     try:
@@ -510,7 +510,7 @@ def update_theme(theme_id: int):
 
     db = get_db()
     today_str = get_church_today(db, default_tz=current_app.config["CHURCH_TIMEZONE"])
-    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    assets_dir = get_theme_assets_dir()
     old_bg = None
 
     with write_transaction(db):
@@ -751,7 +751,7 @@ def unarchive_theme(theme_id: int):
 @require_admin
 def delete_theme(theme_id: int):
     db = get_db()
-    assets_dir = Path(current_app.config["THEME_ASSETS_DIR"])
+    assets_dir = get_theme_assets_dir()
     with write_transaction(db):
         existing = db.execute("SELECT id, name, bg_image_filename FROM themes WHERE id = ?", (theme_id,)).fetchone()
         if not existing:

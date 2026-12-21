@@ -40,15 +40,41 @@ const DEFAULT_OVERNIGHT_DAYS = {
 };
 let starterThemePresets = [];
 let geminiThemesConfigured = false;
-const STATE_CACHE_KEY = 'lbc_signs_cached_state_v1';
+const PATH_DISPLAY_MATCH = window.location.pathname.match(/^\/d\/([^/]+)\/(.+)$/);
+const PATH_ADMIN_MATCH = window.location.pathname.match(/^\/a\/([^/]+)(?:\/admin)?\/?$/);
+const TENANT_SLUG = PATH_DISPLAY_MATCH
+  ? decodeURIComponent(PATH_DISPLAY_MATCH[1])
+  : (PATH_ADMIN_MATCH ? decodeURIComponent(PATH_ADMIN_MATCH[1]) : '');
+const STATE_CACHE_KEY = TENANT_SLUG
+  ? `hallbeacon_cached_state_${TENANT_SLUG}_v1`
+  : 'lbc_signs_cached_state_v1';
+
+function apiUrl(path) {
+  if (!TENANT_SLUG || typeof path !== 'string' || !path.startsWith('/api/')) return path;
+  if (path.startsWith('/api/t/') || path.startsWith('/api/tenants/') || path === '/api/pair') return path;
+  return `/api/t/${encodeURIComponent(TENANT_SLUG)}/${path.slice(5)}`;
+}
+
+if (TENANT_SLUG && typeof window !== 'undefined' && typeof window.fetch === 'function') {
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    if (typeof input === 'string' && input.startsWith('/api/')) {
+      return _origFetch(apiUrl(input), init);
+    }
+    return _origFetch(input, init);
+  };
+}
+
 let appSettings = { theme: 'dark', timezone: 'America/Chicago', showLogo: true, overnight: null };
 let lastStateEtag = null;
 let knownBuildId = null;
 let serverClockOffsetMs = 0;
 let isOffline = false;
 let lastSyncedAt = null;
-let requestedUrlRoom = new URLSearchParams(window.location.search).get('room');
-let isUrlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
+let requestedUrlRoom = PATH_DISPLAY_MATCH
+  ? decodeURIComponent(PATH_DISPLAY_MATCH[2])
+  : new URLSearchParams(window.location.search).get('room');
+let isUrlKiosk = Boolean(PATH_DISPLAY_MATCH) || new URLSearchParams(window.location.search).get('kiosk') === '1';
 let isKioskMode = false;
 let isOvernightBlackoutRendered = false;
 let lastRenderedBannerBg = '#1e293b';
@@ -623,7 +649,7 @@ function populateSelectors() {
   const newClassAgeGroup = document.getElementById('newClassAgeGroup');
   const newClassRoom = document.getElementById('newClassRoom');
 
-  const prevRoom = roomSelect.value || new URLSearchParams(window.location.search).get('room');
+  const prevRoom = roomSelect.value || requestedUrlRoom;
   const prevAdminFilter = adminRoomFilter.value;
   const prevAgeFilter = adminAgeFilter ? adminAgeFilter.value : 'ALL';
 
@@ -926,8 +952,7 @@ function renderDisplay() {
   const ipadFrame = document.getElementById('ipadFrame');
   const unknownCard = document.getElementById('unknownRoomCard');
 
-  const urlKiosk = new URLSearchParams(window.location.search).get('kiosk') === '1';
-  if (urlKiosk && requestedUrlRoom && roomsList.length && !roomsMap[requestedUrlRoom]) {
+  if (isUrlKiosk && requestedUrlRoom && roomsList.length && !roomsMap[requestedUrlRoom]) {
     applyDisplayTheme(null);
     ipadFrame.classList.add('hidden');
     unknownCard.classList.remove('hidden');
@@ -2568,11 +2593,11 @@ function renderImportHistory(snapshots) {
 }
 
 function downloadSampleExcel() {
-  window.location.href = '/api/template.xlsx';
+  window.location.href = apiUrl('/api/template.xlsx');
 }
 
 function exportCurrentExcel() {
-  window.location.href = '/api/export.xlsx';
+  window.location.href = apiUrl('/api/export.xlsx');
 }
 
 function updateAuthUI() {
@@ -3650,9 +3675,15 @@ document.getElementById('adminRoomsGrid').addEventListener('click', async (e) =>
   const copyBtn = e.target.closest('[data-copy-link]');
   if (copyBtn) {
     const roomId = copyBtn.getAttribute('data-copy-link');
-    const base = window.location.href.split('?')[0];
-    copyTextToClipboard(`${base}?room=${encodeURIComponent(roomId)}&kiosk=1`);
-    showAdminToast(`Copied iPad kiosk link for Room ${roomId}: ?room=${encodeURIComponent(roomId)}&kiosk=1`);
+    if (TENANT_SLUG) {
+      const link = `${window.location.origin}/d/${encodeURIComponent(TENANT_SLUG)}/${encodeURIComponent(roomId)}`;
+      copyTextToClipboard(link);
+      showAdminToast(`Copied iPad kiosk link for Room ${roomId}: /d/${TENANT_SLUG}/${roomId}`);
+    } else {
+      const base = window.location.href.split('?')[0];
+      copyTextToClipboard(`${base}?room=${encodeURIComponent(roomId)}&kiosk=1`);
+      showAdminToast(`Copied iPad kiosk link for Room ${roomId}: ?room=${encodeURIComponent(roomId)}&kiosk=1`);
+    }
     return;
   }
   const delBtn = e.target.closest('[data-delete-room]');

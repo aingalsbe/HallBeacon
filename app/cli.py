@@ -1,5 +1,6 @@
 import argparse
 import getpass
+from pathlib import Path
 import sys
 
 from app.config import load_config
@@ -11,6 +12,7 @@ from app.services.users import (
     normalize_username,
     validate_password_strength,
 )
+from app.tenants import create_tenant, list_tenants
 
 
 def _prompt_password(explicit: str | None, min_length: int) -> str:
@@ -101,6 +103,46 @@ def cmd_reset_password(args, config):
         conn.close()
 
 
+def cmd_create_tenant(args, config):
+    init_db(config["DB_PATH"], config.get("LEGACY_JSON_PATH"), config["CHURCH_TIMEZONE"])
+    conn = connect(config["DB_PATH"])
+    try:
+        tenant_cfg = dict(config)
+        if args.admin_username:
+            tenant_cfg["INITIAL_ADMIN_USERNAME"] = args.admin_username.strip().lower()
+        if args.admin_password:
+            tenant_cfg["INITIAL_ADMIN_PASSWORD"] = args.admin_password
+            tenant_cfg["INITIAL_ADMIN_PASSWORD_HASH"] = ""
+        result = create_tenant(
+            conn,
+            config["DATA_DIR"],
+            slug=args.slug,
+            name=args.name,
+            app_config=tenant_cfg,
+            default_timezone=args.timezone or config["CHURCH_TIMEZONE"],
+            source_db_path=Path(args.import_db) if args.import_db else None,
+            source_assets_dir=Path(args.import_assets) if args.import_assets else None,
+        )
+        print(f"Created tenant '{result['slug']}' ({result['name']}) -> {result['dbPath']}")
+    finally:
+        conn.close()
+
+
+def cmd_list_tenants(_args, config):
+    init_db(config["DB_PATH"], config.get("LEGACY_JSON_PATH"), config["CHURCH_TIMEZONE"])
+    conn = connect(config["DB_PATH"])
+    try:
+        rows = list_tenants(conn)
+        if not rows:
+            print("No tenants registered.")
+            return
+        for row in rows:
+            status = "active" if row["is_active"] else "inactive"
+            print(f"{row['slug']}\t{row['name']}\t{row['db_filename']}\t{status}")
+    finally:
+        conn.close()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="LBC Classroom Signs admin CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -118,6 +160,17 @@ def main(argv=None):
     p_reset.add_argument("--username", required=True)
     p_reset.add_argument("--password", help="New password (omit to prompt securely)")
 
+    p_ct = sub.add_parser("create-tenant", help="Create (or import) a multi-tenant organization")
+    p_ct.add_argument("--slug", required=True, help="URL slug (e.g. lbc)")
+    p_ct.add_argument("--name", required=True, help="Organization display name")
+    p_ct.add_argument("--timezone", help="Default timezone (e.g. America/Chicago)")
+    p_ct.add_argument("--import-db", help="Optional existing SQLite DB path to migrate into this tenant")
+    p_ct.add_argument("--import-assets", help="Optional existing theme_assets directory to copy")
+    p_ct.add_argument("--admin-username", help="Initial admin username (for fresh tenants)")
+    p_ct.add_argument("--admin-password", help="Initial admin password (for fresh tenants)")
+
+    sub.add_parser("list-tenants", help="List registered multi-tenant organizations")
+
     args = parser.parse_args(argv)
     config = load_config()
     if args.command == "hash-password":
@@ -126,6 +179,10 @@ def main(argv=None):
         cmd_create_admin(args, config)
     elif args.command == "reset-password":
         cmd_reset_password(args, config)
+    elif args.command == "create-tenant":
+        cmd_create_tenant(args, config)
+    elif args.command == "list-tenants":
+        cmd_list_tenants(args, config)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -352,9 +352,57 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _apply_migration_v8(conn: sqlite3.Connection):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tenants (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            db_filename TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_codes (
+            code TEXT PRIMARY KEY,
+            org_slug TEXT NOT NULL,
+            room_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pairing_codes_expires ON pairing_codes(expires_at)")
+
+
+def get_registry_db() -> sqlite3.Connection:
+    if "registry_db" not in g:
+        g.registry_db = connect(current_app.config["DB_PATH"])
+    return g.registry_db
+
+
+def get_theme_assets_dir() -> Path:
+    tenant_dir = g.get("tenant_assets_dir")
+    if tenant_dir is not None:
+        return Path(tenant_dir)
+    return Path(current_app.config["THEME_ASSETS_DIR"])
+
+
+def api_url(path: str) -> str:
+    slug = g.get("tenant_slug")
+    if slug and path.startswith("/api/"):
+        return f"/api/t/{slug}/{path[5:]}"
+    return path
+
+
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
-        g.db = connect(current_app.config["DB_PATH"])
+        db_path = g.get("tenant_db_path") or current_app.config["DB_PATH"]
+        g.db = connect(db_path)
     return g.db
 
 
@@ -362,6 +410,9 @@ def close_db(_exc=None):
     db = g.pop("db", None)
     if db is not None:
         db.close()
+    reg_db = g.pop("registry_db", None)
+    if reg_db is not None:
+        reg_db.close()
 
 
 @contextmanager
@@ -532,6 +583,10 @@ def init_db(db_path: Path, legacy_json_path: Path | None = None, default_timezon
                 version = 6
             if version < 7:
                 _apply_migration_v7(conn)
+                conn.execute("PRAGMA user_version = 7;")
+                version = 7
+            if version < 8:
+                _apply_migration_v8(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()

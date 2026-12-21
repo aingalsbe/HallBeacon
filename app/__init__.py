@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from flask import Flask, send_from_directory
+from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.config import load_config, validate_security_config
-from app.db import close_db, connect, init_db
+from app.db import close_db, connect, get_registry_db, init_db
 from app.routes.age_groups import age_groups_bp
 from app.routes.audit import audit_bp
 from app.routes.auth import auth_bp
@@ -13,13 +13,34 @@ from app.routes.imports import imports_bp
 from app.routes.rooms import rooms_bp
 from app.routes.settings import settings_bp
 from app.routes.state import state_bp
+from app.routes.tenants import tenants_bp
 from app.routes.themes import themes_bp
 from app.routes.users import users_bp
 from app.security import apply_security_headers
 from app.services.users import bootstrap_initial_admin
+from app.tenants import get_tenant, tenant_paths
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+class TenantPrefixMiddleware:
+    """Rewrites /api/t/<org_slug>/<rest> to /api/<rest> with tenant slug in WSGI environ."""
+
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        environ.pop("hallbeacon.tenant_slug", None)
+        path = environ.get("PATH_INFO") or ""
+        if path.startswith("/api/t/"):
+            remainder = path[len("/api/t/"):]
+            if "/" in remainder:
+                slug, rest = remainder.split("/", 1)
+                if slug and rest:
+                    environ["hallbeacon.tenant_slug"] = slug
+                    environ["PATH_INFO"] = f"/api/{rest}"
+        return self.wsgi_app(environ, start_response)
 
 
 def create_app(test_config=None) -> Flask:
@@ -55,6 +76,25 @@ def create_app(test_config=None) -> Flask:
     finally:
         conn.close()
 
+    app.wsgi_app = TenantPrefixMiddleware(app.wsgi_app)
+
+    @app.before_request
+    def resolve_tenant_context():
+        slug = request.environ.get("hallbeacon.tenant_slug")
+        if not slug:
+            return None
+        tenant = get_tenant(get_registry_db(), slug)
+        if not tenant:
+            return jsonify({"error": "Organization not found"}), 404
+        db_path, assets_dir = tenant_paths(app.config["DATA_DIR"], tenant["slug"])
+        if not db_path.exists():
+            return jsonify({"error": "Organization database not found"}), 404
+        g.tenant_slug = tenant["slug"]
+        g.tenant_name = tenant["name"]
+        g.tenant_db_path = db_path
+        g.tenant_assets_dir = assets_dir
+        return None
+
     app.teardown_appcontext(close_db)
     app.after_request(apply_security_headers)
 
@@ -64,6 +104,7 @@ def create_app(test_config=None) -> Flask:
     app.register_blueprint(age_groups_bp)
     app.register_blueprint(imports_bp)
     app.register_blueprint(state_bp)
+    app.register_blueprint(tenants_bp)
     app.register_blueprint(rooms_bp)
     app.register_blueprint(classes_bp)
     app.register_blueprint(settings_bp)
