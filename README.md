@@ -1,6 +1,6 @@
-# LBC Room Signs (Classroom Door Display)
+# HallBeacon
 
-A production-ready, Dockerized digital signage web app for **Lenexa Baptist Church** that turns weekly `.xlsx` / `.csv` schedules into live, color-coded classroom door signs for 30+ wall-mounted iPads.
+A production-ready, Dockerized digital signage web app. The **Lenexa Baptist Church** deployment turns weekly `.xlsx` / `.csv` schedules into live, color-coded classroom door signs for 30+ wall-mounted iPads. The same codebase serves additional organizations when multi-tenant mode is on.
 
 - **Live URL (single-tenant):** `https://lbcsigns.hipfog.com` with `MULTI_TENANT_ONLY=false` (the default)
 - **HallBeacon (multi-tenant):** `https://hallbeacon.app` with `MULTI_TENANT_ONLY=true` — `/` is the HallBeacon entry page, displays live at `/d/<org_slug>/<room_id>`, and admin lives at `/a/<org_slug>`

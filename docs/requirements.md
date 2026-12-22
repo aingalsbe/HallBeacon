@@ -1,4 +1,4 @@
-# LBC Room Signs — Requirements (v1.0)
+# HallBeacon — Requirements (v1.0)
 
 ## 1. Project Goal
 Provide a secure, concurrency-safe, easy-to-update digital signage system for **30+ classroom doors** using wall-mounted iPads. Each iPad opens a room-specific web URL (`/?room=<ID>&kiosk=1`) that updates automatically based on the weekly schedule, per-class age groups, and live admin overrides.

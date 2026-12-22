@@ -1,7 +1,7 @@
 services:
-  classroom-display:
+  hallbeacon:
     build: .
-    container_name: classroom-display
+    container_name: hallbeacon
     restart: unless-stopped
     ports:
       - "${PORT:-8080}:${PORT:-8080}"

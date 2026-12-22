@@ -1,12 +1,12 @@
 # Changelog
 
-All notable releases of **LBC Classroom Signs** are documented in this file.
+All notable releases of **HallBeacon** are documented in this file.
 Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
-## [v1.1.0](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.1.0) — Room Themes, Overnight Mode, Unoccupied Rooms, Class Dates & Account Recovery
-**GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.1.0  
+## [v1.1.0](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.1.0) — Room Themes, Overnight Mode, Unoccupied Rooms, Class Dates & Account Recovery
+**GitHub Release:** https://github.com/aingalsbe/HallBeacon/releases/tag/v1.1.0  
 **Tag:** `v1.1.0`  
 **Date:** 2026-12-10
 
@@ -50,8 +50,8 @@ Feature release adding date-bounded **Room Themes** (with multi-graphic uploads 
 
 ---
 
-## [v1.0.1](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1) — Full-Bleed Responsive Kiosk Display
-**GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.1  
+## [v1.0.1](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.0.1) — Full-Bleed Responsive Kiosk Display
+**GitHub Release:** https://github.com/aingalsbe/HallBeacon/releases/tag/v1.0.1  
 **Tag:** `v1.0.1`
 
 ### Overview
@@ -69,8 +69,8 @@ Patch release upgrading Classroom Door Kiosk Mode (`?kiosk=1`) to an edge-to-edg
 
 ---
 
-## [v1.0.0](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.0) — Production Release
-**GitHub Release:** https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v1.0.0  
+## [v1.0.0](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.0.0) — Production Release
+**GitHub Release:** https://github.com/aingalsbe/HallBeacon/releases/tag/v1.0.0  
 **Tag:** `v1.0.0`
 
 ### Overview
@@ -111,6 +111,6 @@ First production release of **LBC Classroom Signs**, upgrading the `v0.1-poc` pr
 
 ---
 
-## [v0.1-poc](https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/v0.1-poc) — Proof of Concept Baseline
+## [v0.1-poc](https://github.com/aingalsbe/HallBeacon/releases/tag/v0.1-poc) — Proof of Concept Baseline
 **Tag:** `v0.1-poc`
 - Initial working single-file Flask + `schedule.json` + browser SheetJS classroom signage prototype deployed to `https://lbcsigns.hipfog.com`.

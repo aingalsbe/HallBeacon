@@ -22,7 +22,7 @@ def _resolve_sender(config: dict) -> tuple[str, str]:
     from_name = str(
         config.get("EMAIL_FROM_NAME")
         or config.get("SMTP_FROM_NAME")
-        or "LBC Classroom Signs"
+        or "HallBeacon"
     ).strip()
     return from_name, from_email
 
@@ -73,7 +73,7 @@ def _send_via_resend(
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "LBCClassroomSigns/1.1",
+            "User-Agent": "HallBeacon/1.1",
         },
     )
 
@@ -156,12 +156,13 @@ def send_recovery_email(
         raise EmailDeliveryError("Recipient email address is invalid.")
 
     from_name, from_email = _resolve_sender(config)
-    from_header = formataddr((from_name, from_email)) if from_name else from_email
-    subject = "Password Recovery — LBC Classroom Signs"
+    product_name = from_name or "HallBeacon"
+    from_header = formataddr((product_name, from_email)) if product_name else from_email
+    subject = f"Password Recovery — {product_name}"
 
     plain_body = (
         f"Hello {display_name},\n\n"
-        f"A super admin unlocked your LBC Classroom Signs account (@{username}) and generated a "
+        f"A super admin unlocked your {product_name} account (@{username}) and generated a "
         f"one-time password recovery link for you.\n\n"
         f"Use the link below within {expires_minutes} minutes to set your new password:\n"
         f"{reset_url}\n\n"
@@ -171,14 +172,15 @@ def send_recovery_email(
 
     safe_name = html.escape(display_name)
     safe_username = html.escape(username)
+    safe_product = html.escape(product_name)
     safe_url = html.escape(reset_url, quote=True)
     html_body = f"""<!DOCTYPE html>
 <html lang="en">
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;">
   <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;">
-    <h2 style="margin:0 0 12px;font-size:20px;color:#0f172a;">LBC Classroom Signs — Password Recovery</h2>
+    <h2 style="margin:0 0 12px;font-size:20px;color:#0f172a;">{safe_product} — Password Recovery</h2>
     <p style="margin:0 0 14px;font-size:14px;line-height:1.5;color:#334155;">
-      Hello <strong>{safe_name}</strong>, a super admin unlocked your staff account
+      Hello <strong>{safe_name}</strong>, a super admin unlocked your {safe_product} account
       (<code>@{safe_username}</code>) and sent you a one-time recovery link.
     </p>
     <p style="margin:20px 0;">

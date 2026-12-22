@@ -71,31 +71,31 @@ FONT_PRESETS = [
     {
         "id": "playful",
         "label": "Playful / VBS Rounded (Fredoka)",
-        "stack": '"LBC Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif',
+        "stack": '"HB Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif',
         "category": "vbs",
     },
     {
         "id": "bold",
         "label": "Bold Impact (Oswald)",
-        "stack": '"LBC Oswald", "Arial Narrow", Impact, sans-serif',
+        "stack": '"HB Oswald", "Arial Narrow", Impact, sans-serif',
         "category": "youth",
     },
     {
         "id": "modern",
         "label": "Modern Geometric (Montserrat)",
-        "stack": '"LBC Montserrat", "Segoe UI", Roboto, sans-serif',
+        "stack": '"HB Montserrat", "Segoe UI", Roboto, sans-serif',
         "category": "modern",
     },
     {
         "id": "classic",
         "label": "Classic Serif (Merriweather)",
-        "stack": '"LBC Merriweather", Georgia, "Times New Roman", serif',
+        "stack": '"HB Merriweather", Georgia, "Times New Roman", serif',
         "category": "holiday",
     },
     {
         "id": "handcrafted",
         "label": "Handcrafted Display (Caveat)",
-        "stack": '"LBC Caveat", "Brush Script MT", cursive',
+        "stack": '"HB Caveat", "Brush Script MT", cursive',
         "category": "creative",
     },
 ]
