@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from flask import Flask, g, jsonify, redirect, request, send_from_directory
+from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.config import load_config, validate_security_config
@@ -18,7 +18,7 @@ from app.routes.themes import themes_bp
 from app.routes.users import users_bp
 from app.security import apply_security_headers
 from app.services.users import bootstrap_initial_admin
-from app.branding import tenant_index_html
+from app.branding import legacy_index_html, tenant_index_html
 from app.tenants import get_tenant, tenant_paths
 
 
@@ -126,6 +126,18 @@ def create_app(test_config=None) -> Flask:
     app.teardown_appcontext(close_db)
     app.after_request(apply_security_headers)
 
+    @app.after_request
+    def revalidate_script_and_style(response):
+        """JS/CSS must revalidate so kiosk reloads pick up a deploy immediately.
+
+        Images, SVGs, and fonts keep send_file's normal caching. ETag stays in
+        place so an unchanged script or stylesheet can still return 304.
+        """
+        path = (request.path or "").lower()
+        if path.endswith((".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     app.register_blueprint(auth_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(audit_bp)
@@ -140,11 +152,16 @@ def create_app(test_config=None) -> Flask:
 
     # Fail fast if tenant shell branding replacements drift from index.html.
     app.config["TENANT_INDEX_HTML"] = tenant_index_html()
+    app.config["LEGACY_INDEX_HTML"] = legacy_index_html()
 
     @app.route("/")
     def index():
         if app.config.get("MULTI_TENANT_ONLY"):
-            return send_from_directory(app.static_folder, "hallbeacon.html")
-        return send_from_directory(app.static_folder, "index.html")
+            resp = send_from_directory(app.static_folder, "hallbeacon.html")
+            resp.headers["Cache-Control"] = "no-cache"
+            return resp
+        resp = Response(app.config["LEGACY_INDEX_HTML"], mimetype="text/html; charset=utf-8")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     return app

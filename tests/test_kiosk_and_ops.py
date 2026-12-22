@@ -73,6 +73,48 @@ def test_self_hosted_assets_strict_csp_and_manifest(tmp_path):
     assert "classList.toggle('kiosk-mode'" in js_text
     assert "hideExit: true" in js_text
 
+    # Scripts and styles revalidate on every load (ETag 304 when unchanged).
+    # Images keep the default static policy instead of this no-cache override.
+    assert js.headers["Cache-Control"] == "no-cache"
+    assert js.headers["ETag"]
+    assert "max-age" not in js.headers["Cache-Control"]
+    revalidated = c.get("/assets/app.js", headers={"If-None-Match": js.headers["ETag"]})
+    assert revalidated.status_code == 304
+    assert css.headers["Cache-Control"] == "no-cache"
+    assert css.headers["ETag"]
+    # The door-display shell must not be stuck on a 4-hour asset URL.
+    home = index_res.get_data(as_text=True)
+    assert "/assets/app.js?v=" in home
+    assert "/assets/styles.css?v=" in home
+
+
+def test_script_cache_stays_revalidated_when_static_max_age_is_set(tmp_path):
+    """A 4-hour static max-age must not pin kiosk iPads to stale JS/CSS.
+
+    Images and SVGs keep that normal cache lifetime.
+    """
+    app = create_app(
+        {
+            "TESTING": True,
+            "DB_PATH": tmp_path / "cache.db",
+            "LEGACY_JSON_PATH": tmp_path / "none.json",
+            "INITIAL_ADMIN_PASSWORD": "TestPassword123!",
+            "SECRET_KEY": "cache-test-secret-key-at-least-32!!",
+            "SEND_FILE_MAX_AGE_DEFAULT": 14400,
+        }
+    )
+    c = app.test_client()
+    js = c.get("/assets/app.js")
+    css = c.get("/assets/styles.css")
+    png = c.get("/assets/LBC-logo.png")
+    svg = c.get("/assets/hallbeacon-mark-on-dark.svg")
+    assert js.headers["Cache-Control"] == "no-cache"
+    assert css.headers["Cache-Control"] == "no-cache"
+    assert "max-age=14400" in png.headers["Cache-Control"]
+    assert "max-age=14400" in svg.headers["Cache-Control"]
+    assert js.headers["ETag"]
+    assert c.get("/assets/app.js", headers={"If-None-Match": js.headers["ETag"]}).status_code == 304
+
 
 def test_show_logo_setting_toggle(tmp_path):
     app = create_app(

@@ -140,7 +140,10 @@ def test_tenant_routes_and_neutral_branding_in_both_modes(tmp_path):
         assert "Lenexa" not in html
         assert "LBC Signs" not in html
         assert 'id="headerOrgName"' in html
-        assert "/assets/app.js" in html
+        assert "/assets/app.js?v=" in html
+        assert "/assets/styles.css?v=" in html
+        assert "Show Organization Logo on door displays" in html
+        assert display.headers["Cache-Control"] == "no-cache"
 
         admin = client.get("/a/lbc")
         assert admin.status_code == 200
@@ -217,6 +220,11 @@ def test_static_index_stays_lbc_branded_for_legacy_deploys():
     assert "hallbeacon-mark-on-light.svg" in js
     assert "loadTenantBrand" in js
     assert "/assets/LBC-logo-white.png" in js
+    assert "function headerLogoSrc(" in js
+    assert "function doorLogoSrc(" in js
+    assert "headerLogo.setAttribute('src', headerLogoSrc(false))" in js
+    assert "miniLogo.setAttribute('src', doorLogoSrc(isLightCanvas))" in js
+    assert "ORG_LOGOS" in js
 
     env_ex = Path(".env.example").read_text(encoding="utf-8")
     assert "MULTI_TENANT_ONLY=false" in env_ex

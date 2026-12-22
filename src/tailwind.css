@@ -57,6 +57,78 @@
 }
 
 /* ==========================================================================
+   Viewport shell
+   Lock the app to the dynamic viewport (100dvh) so 4:3 iPads — fullscreen
+   1024x768 and Safari with chrome (~1024x693) — cannot push #displayFooter
+   below the fold. Admin and upload panes scroll inside the shell.
+   ========================================================================== */
+
+body.bg-slate-950 {
+  height: 100dvh;
+  max-height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#topHeader {
+  flex-shrink: 0;
+}
+
+#viewDisplay,
+#viewLogin,
+#viewResetPassword,
+#viewUpload,
+#viewAdmin {
+  min-height: 0;
+}
+
+#viewLogin,
+#viewResetPassword,
+#viewUpload,
+#viewAdmin {
+  overflow-y: auto;
+}
+
+#viewDisplay {
+  overflow: hidden;
+}
+
+#ipadFrame:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#ageBanner,
+#roomNoteBanner,
+#upNextCard,
+#displayFooter {
+  flex-shrink: 0;
+}
+
+#displayBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  gap: 1.5rem;
+}
+
+#displayBody > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+#currentClassCard {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ==========================================================================
    Full-Bleed Responsive Kiosk Mode (?kiosk=1 & iPad Kiosk Mode preview)
    Adapts fluidly across any screen size, orientation, or aspect ratio
    (8" tablets, iPad Gen 9 1080x810, iPad Pro, Android tablets, 1080p/4K TVs).
@@ -72,10 +144,12 @@ body.kiosk-mode {
 body.kiosk-mode #viewDisplay {
   padding: 0;
   width: 100%;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
   align-items: stretch;
   justify-content: stretch;
+  overflow: hidden;
 }
 
 body.kiosk-mode #unknownRoomCard {
@@ -87,15 +161,15 @@ body.kiosk-mode #unknownRoomCard {
 body.kiosk-mode #ipadFrame:not(.hidden) {
   max-width: none;
   width: 100%;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
   border-radius: 0;
   border: none;
   box-shadow: none;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 body.kiosk-mode #ageBanner {
@@ -317,5 +391,161 @@ body.kiosk-mode #themeCornerGraphic {
   body.kiosk-mode #currentMetaRow {
     flex-direction: column;
     align-items: flex-start;
+  }
+}
+
+/* Short viewports: 4:3 iPad fullscreen (1024x768) and Safari chrome (~1024x693),
+   plus other landscape tablets under 900px tall. 1080p and taller stay roomy.
+   The footer logo stays fully inside the dynamic viewport. */
+@media (max-height: 900px) {
+  #topHeader {
+    padding-top: 0.4rem;
+    padding-bottom: 0.4rem;
+  }
+
+  #headerLogo {
+    height: 2rem;
+  }
+
+  #viewDisplay {
+    padding: 0.45rem 0.7rem 0.8rem;
+    align-items: stretch;
+  }
+
+  #ipadFrame:not(.hidden) {
+    height: 100%;
+    flex: 1 1 auto;
+  }
+
+  #ageBanner {
+    padding: 0.7rem 1.15rem;
+    gap: 0.65rem;
+  }
+
+  #roomTitle {
+    font-size: clamp(1.55rem, 4.8dvh, 2.35rem);
+    line-height: 1.05;
+  }
+
+  #displayTime {
+    font-size: clamp(1.2rem, 3.8dvh, 1.85rem);
+    line-height: 1.05;
+  }
+
+  #displayDay {
+    font-size: 0.85rem;
+  }
+
+  #displayBody {
+    padding: 0.7rem 1.05rem 0.75rem;
+    gap: 0.5rem;
+  }
+
+  #currentClassCard {
+    padding: 0.8rem 1rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  #currentClass {
+    font-size: clamp(1.3rem, 4.2dvh, 1.9rem);
+    line-height: 1.12;
+    margin-top: 0.2rem;
+    margin-bottom: 0.35rem;
+  }
+
+  #unoccupiedStateBox {
+    padding-top: 0.15rem;
+    padding-bottom: 0.15rem;
+    gap: 0.35rem;
+  }
+
+  #unoccupiedIconWrap {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  #unoccupiedIconSvg {
+    width: 1.55rem;
+    height: 1.55rem;
+  }
+
+  #unoccupiedTitle {
+    font-size: clamp(1.45rem, 4.6dvh, 2.15rem);
+    line-height: 1.05;
+  }
+
+  #unoccupiedSubtitle {
+    font-size: 0.85rem;
+  }
+
+  #upNextCard {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+    padding-left: 0.9rem;
+    padding-right: 0.9rem;
+  }
+
+  #displayLogo,
+  #themeEventLogo {
+    height: 2.15rem;
+    max-height: 2.15rem;
+  }
+
+  #displayFooter {
+    padding-top: 0;
+    padding-bottom: 0.15rem;
+  }
+
+  body.kiosk-mode #ageBanner {
+    padding-top: max(0.65rem, env(safe-area-inset-top, 0px));
+    padding-bottom: 0.65rem;
+    padding-left: max(1.15rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1.15rem, env(safe-area-inset-right, 0px));
+  }
+
+  body.kiosk-mode #roomTitle {
+    font-size: clamp(1.7rem, 6.2dvh, 2.75rem);
+  }
+
+  body.kiosk-mode #displayTime {
+    font-size: clamp(1.35rem, 5dvh, 2.25rem);
+  }
+
+  body.kiosk-mode #displayBody {
+    padding-top: 0.65rem;
+    padding-bottom: max(0.85rem, calc(env(safe-area-inset-bottom, 0px) + 0.45rem));
+    padding-left: max(1.15rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1.15rem, env(safe-area-inset-right, 0px));
+    gap: 0.5rem;
+  }
+
+  body.kiosk-mode #currentClassCard {
+    padding: 0.85rem 1.1rem;
+  }
+
+  body.kiosk-mode #currentClass {
+    font-size: clamp(1.45rem, 5.4dvh, 2.5rem);
+    margin-bottom: 0.4rem;
+  }
+
+  body.kiosk-mode #unoccupiedIconWrap {
+    width: 3.1rem;
+    height: 3.1rem;
+  }
+
+  body.kiosk-mode #unoccupiedTitle {
+    font-size: clamp(1.6rem, 5.8dvh, 2.6rem);
+  }
+
+  body.kiosk-mode #upNextCard {
+    padding: 0.55rem 0.95rem;
+  }
+
+  body.kiosk-mode #displayLogo,
+  body.kiosk-mode #themeEventLogo {
+    height: clamp(1.85rem, 6dvh, 2.5rem);
+    max-height: 2.5rem;
   }
 }

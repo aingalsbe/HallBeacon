@@ -18,7 +18,11 @@ def _tenant_shell():
         from app.branding import tenant_index_html
 
         html = tenant_index_html()
-    return Response(html, mimetype="text/html; charset=utf-8")
+    resp = Response(html, mimetype="text/html; charset=utf-8")
+    # The shell carries the cache-busted app.js/styles.css URLs. Revalidate it
+    # so a kiosk reload cannot keep yesterday's script tag for hours.
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @tenants_bp.route("/d/<org_slug>/<path:room_id>", methods=["GET"])
