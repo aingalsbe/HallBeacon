@@ -3,14 +3,16 @@
 A production-ready, Dockerized, multi-tenant digital signage web app by HipFog. The **Lenexa Baptist Church** organization (`lbc`) turns weekly `.xlsx` / `.csv` schedules into live, color-coded classroom door signs for 30+ wall-mounted iPads. The same codebase serves additional organizations when multi-tenant mode is on.
 
 - **HallBeacon (multi-tenant):** `https://hallbeacon.app` with `MULTI_TENANT_ONLY=true` — `/` is the HallBeacon entry page, displays live at `/d/<org_slug>/<room_id>`, and admin lives at `/a/<org_slug>`
+- **Marketing & support site:** `https://hallbeaconsigns.com` is the static HallBeacon site in [`site/`](site/) — `/`, `/support`, `/privacy`, and `/terms`. Public contact is `support@hallbeaconsigns.com`.
 - **Legacy single-tenant (LBC):** `https://lbcsigns.hipfog.com` with `MULTI_TENANT_ONLY=false` (the default)
 - **iPad Kiosk URL Pattern (legacy):** `https://lbcsigns.hipfog.com/?room=<ROOM_ID>&kiosk=1` (e.g. `/?room=WC%20101&kiosk=1`)
-- **iPad app:** HallBeacon (`apple/`) defaults to `https://hallbeacon.app` and pairs with a 6-digit code, a `/d/<org_slug>/<room_id>` link, or manual setup. See [Apple app setup](docs/apple-app-setup.md).
+- **iPad app:** HallBeacon (`apple/`) is **iPad-only** (`TARGETED_DEVICE_FAMILY: "2"`), defaults to `https://hallbeacon.app`, and pairs with a 6-digit code, a `/d/<org_slug>/<room_id>` link, or manual setup. The Setup screen links to the Privacy Policy at `https://hallbeaconsigns.com/privacy`. See [Apple app setup](docs/apple-app-setup.md).
 - **Project Documentation:**
   - [Changelog](CHANGELOG.md)
   - [Requirements](docs/requirements.md)
   - [Project Plan & Rollout Checklist](docs/project-plan.md)
   - [Setup & Deployment Guide (WSL, GitHub, DigitalOcean, Nginx, Backups)](docs/setup-and-deployment.md)
+  - [Apple iPad App Setup](docs/apple-app-setup.md)
 
 ## Key Capabilities (v1.2.0)
 - **Resilient Full-Bleed iPad Door Display (`/`):**
@@ -28,6 +30,7 @@ A production-ready, Dockerized, multi-tenant digital signage web app by HipFog. 
   - **Settings, Staff & Activity:** Named multi-admin accounts (`super_admin` / `admin`) with Werkzeug `scrypt` password hashes, immediate session revocation, SQLite-backed rate limiting, CSRF protection, strict `script-src 'self'` CSP, and full per-user Audit Log.
 - **Multi-Tenant SaaS (`v1.2.0`):** Organization routes `/a/<slug>` and `/d/<slug>/<room_id>` backed by a tenant registry (`hallbeacon.db`) and **per-tenant SQLite databases** (`data/tenants/<slug>.db`), short-lived 6-digit display pairing codes (`/pair`), and a HallBeacon CLI for tenant management. With `MULTI_TENANT_ONLY=true`, unscoped legacy APIs return 404 instead of reading the registry database.
 - **SQLite WAL Persistence:** New installs use `hallbeacon.db` (an existing legacy `lbcsigns.db` is reused when `DB_PATH` is unset). Replaces JSON file writes with multi-worker-safe ACID transactions (`journal_mode=WAL`, `busy_timeout=5000`, `BEGIN IMMEDIATE`) and automatic first-boot migration from `data/schedule.json`.
+- **Public site & App Store prep:** [`site/`](site/) is a self-contained static website for `hallbeaconsigns.com` (marketing, support, privacy, and terms). On `hallbeacon-prod-1`, Nginx splits hostnames so `hallbeaconsigns.com` serves `site/` while `hallbeacon.app` continues to proxy the HallBeacon app, including `/d/`, `/a/`, `/pair`, and `/api/`. The iPad app is prepared for public free App Store distribution as an iPad-only binary, with support at `support@hallbeaconsigns.com`.
 
 ## Local Quickstart (Docker)
 ```bash

@@ -2,7 +2,7 @@
 
 This guide walks through building, signing, and distributing **HallBeacon** (`com.hipfog.hallbeacon`) via **GitHub Actions** (no Mac required), testing via **TestFlight**, submitting for **Apple App Store Review**, and managing wall-mounted iPads with **Apple Business Manager (ABM) + MDM**.
 
-The public marketing, support, privacy, and terms site lives in [`site/`](../site/) and is intended for `https://hallbeaconsigns.com`. Do not deploy that site from this document; merge and droplet changes happen only when explicitly requested.
+The public marketing, support, privacy, and terms site lives in [`site/`](../site/) for `https://hallbeaconsigns.com` (`/`, `/support`, `/privacy`, `/terms`). Public support is `support@hallbeaconsigns.com`. On `hallbeacon-prod-1`, Nginx serves that static site by hostname while `hallbeacon.app` continues to serve the HallBeacon app.
 
 ---
 
@@ -197,7 +197,7 @@ App Store Connect metadata to double-check before submit:
 
 `hallbeaconsigns.com` is a static site from `site/`. `hallbeacon.app` continues to proxy to the Flask app on `127.0.0.1:3002`. Keep the existing `hallbeacon.app` server block unchanged so `/`, `/d/`, `/a/`, `/pair`, and `/api/` stay on the app host.
 
-This snippet is documentation only. Do not apply it until a deploy is explicitly requested.
+Apply this hostname split on `hallbeacon-prod-1` when deploying the static site. Leave the existing `hallbeacon.app` proxy unchanged.
 
 ```nginx
 # hallbeaconsigns.com — static marketing / support / privacy / terms

@@ -3,7 +3,7 @@
 A simple, repeatable checklist for shipping HallBeacon updates (`v1.2.0` and later) to production on DigitalOcean (`https://hallbeacon.app`, `hallbeacon-prod-1`).
 
 > **Production Baseline (Already Configured on Droplet)**
-> - **Droplet:** `hallbeacon-prod-1` (`https://hallbeacon.app`)
+> - **Droplet:** `hallbeacon-prod-1` (`https://hallbeacon.app` for the app; `https://hallbeaconsigns.com` for the static `site/` pages)
 > - **App checkout:** `/root/hallbeacon/src` (git, branch `main`)
 > - **Compose file:** Untracked `/root/hallbeacon/compose.yaml` (service/container: `hallbeacon`, `build: ./src`, `PORT=3002`, published only on `127.0.0.1:3002`, `./data:/app/data`). Run `docker compose` from `/root/hallbeacon`.
 > - **Database:** SQLite WAL registry at `/root/hallbeacon/data/hallbeacon.db` plus per-tenant databases in `/root/hallbeacon/data/tenants/` (e.g., `tenants/lbc.db`). `.env` pins `DB_PATH=/app/data/hallbeacon.db` and `MULTI_TENANT_ONLY=true`.
@@ -87,20 +87,24 @@ docker compose up -d --build
 
 ### Phase 5 — Verify Production *(You)*
 
-#### 1. Run the 2-line health check on the droplet
+#### 1. Run the health check on the droplet
 ```bash
 docker ps --filter name=hallbeacon
 curl -fsS https://hallbeacon.app/api/health
+curl -fsSI https://hallbeaconsigns.com/
+curl -fsSI https://hallbeaconsigns.com/support
 ```
 Confirm:
 - Container is **`Up (healthy)`** and bound only to `127.0.0.1:3002->3002/tcp`.
 - `buildId` matches your new **`vX.Y.Z`**, `"journalMode": "wal"`, and `"ok": true`.
+- `hallbeaconsigns.com` still serves the static site, and `hallbeacon.app` still serves the app (`/`, `/d/`, `/a/`, `/pair`, `/api/`).
 
 *(If anything looks off, check `docker compose logs --tail=40 hallbeacon`.)*
 
 #### 2. Quick live check (30 seconds)
 - Open `https://hallbeacon.app/` (HallBeacon entry page) and spot-check the new feature.
 - Check one organization admin page (`https://hallbeacon.app/a/lbc`) and one door display (`https://hallbeacon.app/d/lbc/224`) — wall iPads pick up the new `buildId` automatically within ~15 seconds.
+- If the release touches `site/`, open `https://hallbeaconsigns.com/`, `/support`, `/privacy`, and `/terms`. Public contact remains `support@hallbeaconsigns.com`.
 
 #### 3. Publish the GitHub Release *(30 seconds)*
 Open `https://github.com/aingalsbe/HallBeacon/releases/new`, select tag **`vX.Y.Z`**, paste the release notes from `CHANGELOG.md`, and click **Publish release**.
