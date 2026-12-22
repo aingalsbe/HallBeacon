@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 
 
@@ -48,7 +49,7 @@ TENANT_HTML_REPLACEMENTS = (
     ),
     (
         "Show LBC Church Logo (app header &amp; door displays)",
-        "Show Organization Logo (app header &amp; door displays)",
+        "Show Organization Logo on door displays",
     ),
     (
         ">Church Timezone<",
@@ -75,6 +76,33 @@ def neutralize_tenant_html(html: str) -> str:
     return updated
 
 
+def _file_token(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
+def apply_frontend_cache_bust(html: str) -> str:
+    """Append a content hash so iPad kiosks cannot keep a stale app.js/styles.css.
+
+    A proxy that ignores Cache-Control and stores /assets/app.js for hours still
+    misses after a deploy, because the HTML URL changes with the file bytes.
+    """
+    replacements = (
+        ('src="/assets/app.js"', "app.js"),
+        ('href="/assets/styles.css"', "styles.css"),
+    )
+    updated = html
+    for needle, filename in replacements:
+        if needle not in updated:
+            raise ValueError(f"Cache-bust target missing from index.html: {needle}")
+        token = _file_token(ROOT_DIR / "public" / "assets" / filename)
+        updated = updated.replace(needle, f'{needle[:-1]}?v={token}"', 1)
+    return updated
+
+
+def legacy_index_html() -> str:
+    return apply_frontend_cache_bust(INDEX_PATH.read_text(encoding="utf-8"))
+
+
 def tenant_index_html() -> str:
     raw = INDEX_PATH.read_text(encoding="utf-8")
     html = neutralize_tenant_html(raw)
@@ -90,4 +118,4 @@ def tenant_index_html() -> str:
             leaked.append(needle)
     if leaked:
         raise ValueError("Tenant shell still contains single-tenant branding: " + ", ".join(leaked))
-    return html
+    return apply_frontend_cache_bust(html)

@@ -46,13 +46,35 @@ const TENANT_SLUG = PATH_DISPLAY_MATCH
   ? decodeURIComponent(PATH_DISPLAY_MATCH[1])
   : (PATH_ADMIN_MATCH ? decodeURIComponent(PATH_ADMIN_MATCH[1]) : '');
 const NEUTRAL_BRANDING = Boolean(TENANT_SLUG);
-const USE_LBC_ORG_LOGO = !NEUTRAL_BRANDING || TENANT_SLUG.toLowerCase() === 'lbc';
-const BRAND_LOGO_ON_DARK = USE_LBC_ORG_LOGO ? '/assets/LBC-logo-white.png' : '/assets/hallbeacon-mark-on-dark.svg';
-const BRAND_LOGO_ON_LIGHT = USE_LBC_ORG_LOGO ? '/assets/LBC-logo.png' : '/assets/hallbeacon-mark-on-light.svg';
+const HALLBEACON_LOGO_ON_DARK = '/assets/hallbeacon-mark-on-dark.svg';
+const HALLBEACON_LOGO_ON_LIGHT = '/assets/hallbeacon-mark-on-light.svg';
+// Organization marks for the door-display footer and theme preview.
+// Tenants without an entry fall back to the HallBeacon mark.
+const ORG_LOGOS = {
+  lbc: { dark: '/assets/LBC-logo-white.png', light: '/assets/LBC-logo.png' }
+};
 const BRAND_PRODUCT_NAME = NEUTRAL_BRANDING ? 'HallBeacon' : 'LBC Classroom Signs';
 
-function brandLogoSrc(isLightSurface) {
-  return isLightSurface ? BRAND_LOGO_ON_LIGHT : BRAND_LOGO_ON_DARK;
+function orgLogoPair() {
+  if (!NEUTRAL_BRANDING) return ORG_LOGOS.lbc;
+  return ORG_LOGOS[TENANT_SLUG.toLowerCase()] || null;
+}
+
+// Top-left product mark. Tenant routes always use HallBeacon (dark header bar).
+// The light asset is used only if a light header surface is passed in.
+function headerLogoSrc(isLightSurface) {
+  if (NEUTRAL_BRANDING) {
+    return isLightSurface ? HALLBEACON_LOGO_ON_LIGHT : HALLBEACON_LOGO_ON_DARK;
+  }
+  const pair = ORG_LOGOS.lbc;
+  return isLightSurface ? pair.light : pair.dark;
+}
+
+// Bottom-left door display and the theme-settings preview of that footer.
+function doorLogoSrc(isLightSurface) {
+  const pair = orgLogoPair();
+  if (!pair) return isLightSurface ? HALLBEACON_LOGO_ON_LIGHT : HALLBEACON_LOGO_ON_DARK;
+  return isLightSurface ? pair.light : pair.dark;
 }
 
 function applyNeutralBranding() {
@@ -63,23 +85,23 @@ function applyNeutralBranding() {
   if (appleTitle) appleTitle.setAttribute('content', 'HallBeacon');
   const headerLogo = document.getElementById('headerLogo');
   if (headerLogo) {
-    headerLogo.setAttribute('src', BRAND_LOGO_ON_DARK);
+    headerLogo.setAttribute('src', headerLogoSrc(false));
     headerLogo.alt = 'HallBeacon';
   }
   const plate = document.getElementById('headerLogoPlate');
   if (plate) plate.title = 'HallBeacon';
   const displayLogo = document.getElementById('displayLogo');
   if (displayLogo) {
-    displayLogo.setAttribute('src', BRAND_LOGO_ON_DARK);
+    displayLogo.setAttribute('src', doorLogoSrc(false));
     displayLogo.alt = 'HallBeacon';
   }
   const mini = document.getElementById('themeMiniLogo');
   if (mini) {
-    mini.setAttribute('src', BRAND_LOGO_ON_DARK);
+    mini.setAttribute('src', doorLogoSrc(false));
     mini.alt = 'HallBeacon';
   }
   const showLogoLabel = document.getElementById('showLogoLabel');
-  if (showLogoLabel) showLogoLabel.textContent = 'Show Organization Logo (app header & door displays)';
+  if (showLogoLabel) showLogoLabel.textContent = 'Show Organization Logo on door displays';
   const replaceLabel = document.getElementById('replaceChurchLogoLabel');
   if (replaceLabel) {
     replaceLabel.textContent = 'Replace organization logo with Event Logo when an Event Logo graphic is uploaded';
@@ -111,9 +133,11 @@ async function loadTenantBrand() {
     if (plate) plate.title = `${name} — HallBeacon`;
     document.title = `${name} · HallBeacon`;
     const headerLogo = document.getElementById('headerLogo');
-    if (headerLogo) headerLogo.alt = name;
+    if (headerLogo) headerLogo.alt = 'HallBeacon';
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) displayLogo.alt = name;
+    const mini = document.getElementById('themeMiniLogo');
+    if (mini) mini.alt = name;
   } catch (err) {}
 }
 const STATE_CACHE_KEY = TENANT_SLUG
@@ -871,7 +895,7 @@ function applyDisplayTheme(activeRoomTheme = null) {
     const hideChurchLogo = !showLogo || (hasEventLogo && Boolean(activeRoomTheme.replaceChurchLogo));
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) {
-      const desiredSrc = brandLogoSrc(isLightCanvas);
+      const desiredSrc = doorLogoSrc(isLightCanvas);
       if (displayLogo.getAttribute('src') !== desiredSrc) {
         displayLogo.setAttribute('src', desiredSrc);
       }
@@ -978,7 +1002,7 @@ function applyDisplayTheme(activeRoomTheme = null) {
     const showLogo = appSettings.showLogo !== false;
     const displayLogo = document.getElementById('displayLogo');
     if (displayLogo) {
-      const desiredSrc = brandLogoSrc(isLight);
+      const desiredSrc = doorLogoSrc(isLight);
       if (displayLogo.getAttribute('src') !== desiredSrc) {
         displayLogo.setAttribute('src', desiredSrc);
       }
@@ -1001,7 +1025,9 @@ function renderDisplay() {
   const isLight = (appSettings && appSettings.theme) === 'light';
   const showLogo = appSettings.showLogo !== false;
   const logoPlate = document.getElementById('headerLogoPlate');
-  if (logoPlate) logoPlate.classList.toggle('hidden', !showLogo);
+  // Tenant routes always keep the HallBeacon mark beside the organization name.
+  // showLogo only hides that product mark on the legacy single-tenant shell.
+  if (logoPlate) logoPlate.classList.toggle('hidden', !NEUTRAL_BRANDING && !showLogo);
 
   const { day, time, date: activeDate } = getActiveDayAndTime();
   const overnightState = isOvernightBlackoutActive(getOvernightConfig(), day, time);
@@ -3073,7 +3099,13 @@ async function saveAppSettings(changes, msg) {
 document.getElementById('themeDarkBtn').addEventListener('click', () => saveAppSettings({ theme: 'dark' }, 'Door Display theme set to Dark (default).'));
 document.getElementById('themeLightBtn').addEventListener('click', () => saveAppSettings({ theme: 'light' }, 'Door Display theme set to Light (warm off-white).'));
 document.getElementById('churchTzSelect').addEventListener('change', (e) => saveAppSettings({ timezone: e.target.value }, `Church timezone set to ${e.target.value}.`));
-document.getElementById('showLogoCheck').addEventListener('change', (e) => saveAppSettings({ showLogo: e.target.checked }, `${NEUTRAL_BRANDING ? 'Organization logo' : 'Church logo'} ${e.target.checked ? 'enabled' : 'hidden'} across header & door displays.`));
+document.getElementById('showLogoCheck').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  const msg = NEUTRAL_BRANDING
+    ? `Organization logo ${on ? 'enabled' : 'hidden'} on door displays.`
+    : `Church logo ${on ? 'enabled' : 'hidden'} across header & door displays.`;
+  saveAppSettings({ showLogo: on }, msg);
+});
 
 // Settings: Overnight Screen Schedule & Admin Override
 function refreshOvernightRowUI(day) {
@@ -4365,7 +4397,7 @@ function renderThemeLivePreview() {
   const isLightCanvas = hexToLuminance(pageBg) > 0.42;
   const eventLogoUrl = getThemeSlotUrl('logo');
   const replaceChurchLogo = document.getElementById('themeReplaceChurchLogoCheck').checked;
-  miniLogo.setAttribute('src', brandLogoSrc(isLightCanvas));
+  miniLogo.setAttribute('src', doorLogoSrc(isLightCanvas));
   miniLogo.classList.toggle('hidden', Boolean(eventLogoUrl && replaceChurchLogo));
   if (miniEventLogo) {
     if (eventLogoUrl) {
