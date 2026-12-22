@@ -46,8 +46,9 @@ const TENANT_SLUG = PATH_DISPLAY_MATCH
   ? decodeURIComponent(PATH_DISPLAY_MATCH[1])
   : (PATH_ADMIN_MATCH ? decodeURIComponent(PATH_ADMIN_MATCH[1]) : '');
 const NEUTRAL_BRANDING = Boolean(TENANT_SLUG);
-const BRAND_LOGO_ON_DARK = NEUTRAL_BRANDING ? '/assets/hallbeacon-mark-on-dark.svg' : '/assets/LBC-logo-white.png';
-const BRAND_LOGO_ON_LIGHT = NEUTRAL_BRANDING ? '/assets/hallbeacon-mark-on-light.svg' : '/assets/LBC-logo.png';
+const USE_LBC_ORG_LOGO = !NEUTRAL_BRANDING || TENANT_SLUG.toLowerCase() === 'lbc';
+const BRAND_LOGO_ON_DARK = USE_LBC_ORG_LOGO ? '/assets/LBC-logo-white.png' : '/assets/hallbeacon-mark-on-dark.svg';
+const BRAND_LOGO_ON_LIGHT = USE_LBC_ORG_LOGO ? '/assets/LBC-logo.png' : '/assets/hallbeacon-mark-on-light.svg';
 const BRAND_PRODUCT_NAME = NEUTRAL_BRANDING ? 'HallBeacon' : 'LBC Classroom Signs';
 
 function brandLogoSrc(isLightSurface) {
