@@ -116,7 +116,7 @@ def load_config(overrides=None):
         "CHURCH_TIMEZONE": os.environ.get("CHURCH_TIMEZONE", "America/Chicago"),
         # false: legacy single-tenant root (lbcsigns.hipfog.com). true: HallBeacon entry page.
         "MULTI_TENANT_ONLY": _parse_bool(os.environ.get("MULTI_TENANT_ONLY"), default=False),
-        "BUILD_ID": os.environ.get("BUILD_ID", "v1.1.0"),
+        "BUILD_ID": os.environ.get("BUILD_ID", "v1.2.0"),
         "MAX_CONTENT_LENGTH": 10 * 1024 * 1024,
         "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", "").strip(),
         "GEMINI_THEME_MODEL": os.environ.get("GEMINI_THEME_MODEL", "gemini-4-hydrogen").strip(),

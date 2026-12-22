@@ -1,9 +1,9 @@
 # HallBeacon
 
-A production-ready, Dockerized digital signage web app. The **Lenexa Baptist Church** deployment turns weekly `.xlsx` / `.csv` schedules into live, color-coded classroom door signs for 30+ wall-mounted iPads. The same codebase serves additional organizations when multi-tenant mode is on.
+A production-ready, Dockerized, multi-tenant digital signage web app by HipFog. The **Lenexa Baptist Church** organization (`lbc`) turns weekly `.xlsx` / `.csv` schedules into live, color-coded classroom door signs for 30+ wall-mounted iPads. The same codebase serves additional organizations when multi-tenant mode is on.
 
-- **Live URL (single-tenant):** `https://lbcsigns.hipfog.com` with `MULTI_TENANT_ONLY=false` (the default)
 - **HallBeacon (multi-tenant):** `https://hallbeacon.app` with `MULTI_TENANT_ONLY=true` — `/` is the HallBeacon entry page, displays live at `/d/<org_slug>/<room_id>`, and admin lives at `/a/<org_slug>`
+- **Legacy single-tenant (LBC):** `https://lbcsigns.hipfog.com` with `MULTI_TENANT_ONLY=false` (the default)
 - **iPad Kiosk URL Pattern (legacy):** `https://lbcsigns.hipfog.com/?room=<ROOM_ID>&kiosk=1` (e.g. `/?room=WC%20101&kiosk=1`)
 - **iPad app:** HallBeacon (`apple/`) defaults to `https://hallbeacon.app` and pairs with a 6-digit code, a `/d/<org_slug>/<room_id>` link, or manual setup. See [Apple app setup](docs/apple-app-setup.md).
 - **Project Documentation:**
@@ -12,9 +12,10 @@ A production-ready, Dockerized digital signage web app. The **Lenexa Baptist Chu
   - [Project Plan & Rollout Checklist](docs/project-plan.md)
   - [Setup & Deployment Guide (WSL, GitHub, DigitalOcean, Nginx, Backups)](docs/setup-and-deployment.md)
 
-## Key Capabilities (v1.0.1)
+## Key Capabilities (v1.2.0)
 - **Resilient Full-Bleed iPad Door Display (`/`):**
-  - Public read-only view supporting **Dark (default)** and **Light (`#FAF8F4` warm off-white)** themes toggleable in Admin; `?kiosk=1` renders an edge-to-edge full-bleed responsive layout (`100dvh` × `100%` width with fluid `vmin` scaling and `viewport-fit=cover` safe areas) with no Exit Kiosk overlay, while the **LBC Church Logo** appears in the main app header across non-kiosk pages.
+  - Public read-only view supporting **Dark (default)** and **Light (`#FAF8F4` warm off-white)** themes toggleable in Admin; `?kiosk=1` renders an edge-to-edge full-bleed responsive layout (`100dvh` × `100%` width with fluid `vmin` scaling and `viewport-fit=cover` safe areas, including 4:3 iPads) with no Exit Kiosk overlay.
+  - **Logos:** on tenant routes the top-left header (non-kiosk) always shows the **HallBeacon** logo beside the organization name, while the bottom-left door display logo always shows the **organization's own logo** (e.g., LBC for `lbc`), falling back to HallBeacon when an organization has no logo.
   - Per-class age-group color resolution (multi-age rooms like `WC 101`, `224`, `230`, `232-234` automatically switch banner colors throughout Sunday morning) with optional manual room overrides.
   - Live progress bar (`"XX min left"` / `"Ending soon"`), 30-minute `"Up Next · Starts in X min"` countdown, server-synced `America/Chicago` clock, `ETag` (`304 Not Modified`) polling every 15s, **`localStorage` offline fallback** during Wi-Fi drops, and 100% self-hosted CSS/JS assets (zero external runtime CDNs).
 - **Hardened Server-Side `.xlsx` & `.csv` Uploader (`🔒 Admin`):**
@@ -25,7 +26,8 @@ A production-ready, Dockerized digital signage web app. The **Lenexa Baptist Chu
   - **Classes:** Create/edit/cancel/delete classes, assign rooms or leave unassigned, and atomic **Move / Swap Room** with overlap checking and 8-second Undo.
   - **Age Groups & Colors:** Full DB-backed CRUD with curated WCAG AA swatches + custom `#RRGGBB` hex color picker, live WCAG contrast checker & mini door-sign preview, drag/button ordering, Excel import aliases, and safe atomic reassignment on delete.
   - **Settings, Staff & Activity:** Named multi-admin accounts (`super_admin` / `admin`) with Werkzeug `scrypt` password hashes, immediate session revocation, SQLite-backed rate limiting, CSRF protection, strict `script-src 'self'` CSP, and full per-user Audit Log.
-- **SQLite WAL Persistence:** Replaces JSON file writes with multi-worker-safe ACID transactions (`journal_mode=WAL`, `busy_timeout=5000`, `BEGIN IMMEDIATE`) and automatic first-boot migration from `data/schedule.json`.
+- **Multi-Tenant SaaS (`v1.2.0`):** Organization routes `/a/<slug>` and `/d/<slug>/<room_id>` backed by a tenant registry (`hallbeacon.db`) and **per-tenant SQLite databases** (`data/tenants/<slug>.db`), short-lived 6-digit display pairing codes (`/pair`), and a HallBeacon CLI for tenant management. With `MULTI_TENANT_ONLY=true`, unscoped legacy APIs return 404 instead of reading the registry database.
+- **SQLite WAL Persistence:** New installs use `hallbeacon.db` (an existing legacy `lbcsigns.db` is reused when `DB_PATH` is unset). Replaces JSON file writes with multi-worker-safe ACID transactions (`journal_mode=WAL`, `busy_timeout=5000`, `BEGIN IMMEDIATE`) and automatic first-boot migration from `data/schedule.json`.
 
 ## Local Quickstart (Docker)
 ```bash

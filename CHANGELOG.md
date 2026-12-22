@@ -5,6 +5,47 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
+## [v1.2.0](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.2.0) — HallBeacon Multi-Tenant SaaS & Rebrand
+**GitHub Release:** https://github.com/aingalsbe/HallBeacon/releases/tag/v1.2.0  
+**Tag:** `v1.2.0`  
+**Date:** 2026-12-21
+
+### Overview
+Major release that turns the single-tenant LBC Classroom Signs app into **HallBeacon**, a multi-tenant SaaS door-sign platform served at `https://hallbeacon.app`. It adds slug-based tenant routing with per-tenant SQLite databases, a HallBeacon root landing page, and display pairing codes; renames the project, database default, fonts, mailer, Docker service, and docs from LBC Classroom Signs to HallBeacon; separates the HallBeacon header mark from each organization's door-display logo; fits door displays to 4:3 iPads with cache-busted assets; and updates the HallBeacon iPadOS app branding, privacy manifest, and Apple Business Manager / App Review documentation. The legacy single-tenant mode used by `https://lbcsigns.hipfog.com` is preserved (`MULTI_TENANT_ONLY=false`, the default).
+
+### Highlights
+- **Multi-Tenant SaaS Architecture:**
+  - Added tenant routes `/a/<slug>` (organization admin), `/a/<slug>/admin`, and `/d/<slug>/<room>` (door display), backed by a tenant registry and **per-tenant SQLite databases** (`DATA_DIR/tenants/<slug>.db`) so each organization's rooms, classes, themes, and accounts are isolated.
+  - Added `/api/tenants/<slug>` and tenant-scoped `/api/t/<slug>/...` APIs, plus an organization-not-found page for unknown slugs.
+  - Added short-lived **display pairing codes**: `/pair`, `POST /api/pair`, and `POST /api/pairing-codes` for the iPad app.
+  - Added a **HallBeacon CLI** for tenant management (create organizations, issue pairing codes).
+  - Added `MULTI_TENANT_ONLY` (default `false`). When `true` (as on `hallbeacon.app`), `/` serves the HallBeacon entry page (`hallbeacon.html`) and unscoped legacy APIs (`/api/state`, `/api/rooms`, ...) return **404** instead of reading the seed database; `/api/health`, `/pair`, `/api/pair`, `/a/<slug>`, `/d/<slug>/<room>`, and tenant APIs keep working. When `false`, the legacy single-tenant root and unscoped APIs behave exactly as in `v1.1.0`.
+- **Project Rename: LBC Classroom Signs → HallBeacon:**
+  - GitHub repository renamed to `aingalsbe/HallBeacon`; README, `AGENTS.md`, docs, and changelog links updated (including droplet paths).
+  - New installs default to `hallbeacon.db`. When `DB_PATH` is unset, an existing `hallbeacon.db` wins; otherwise an existing `lbcsigns.db` is selected **before** SQLite can create a file, so a new empty `hallbeacon.db` can never shadow the legacy database. Per-tenant DBs are unchanged.
+  - Self-hosted **HB** font stacks replace the previous product font defaults (no external CDNs).
+  - Default mail sender names (`EMAIL_FROM_NAME`, `SMTP_FROM_NAME`) and example `APP_BASE_URL` now use HallBeacon / `https://hallbeacon.app`.
+  - Docker Compose service and container renamed `classroom-display` → `hallbeacon`, with `MULTI_TENANT_ONLY` passed through.
+- **Header / Door Logo Separation:**
+  - On tenant routes, the top-left header (`#headerLogo`, non-kiosk) always shows the **HallBeacon** mark beside the organization name.
+  - The bottom-left door display logo (`#displayLogo`) always shows the **tenant organization's logo** (e.g., LBC for `lbc`), falling back to **HallBeacon** when a tenant has no logo. Theme previews follow the same door-display rule.
+- **4:3 iPad Kiosk Fit & Asset Cache-Busting:**
+  - Door displays lock to `100dvh` with tighter compact-height spacing so the bottom-left logo stays fully on screen on 4:3 iPads.
+  - HTML shells are served `no-cache`, and `app.js` / `styles.css` are referenced with content-hash `?v=` URLs so kiosk reloads pick up new builds instead of a cached copy.
+- **HallBeacon iPadOS App & Apple Documentation:**
+  - App defaults to `https://hallbeacon.app` and supports tenant pairing by 6-digit code, QR (`/d/<org_slug>/<room_id>`, `/pair?code=...`, bare code, or JSON), and MDM `orgSlug` + `roomId`; legacy single-tenant servers remain supported.
+  - Updated HallBeacon AppIcon (lighthouse, Option 1) and HipFog-branded SVG/PNG wordmarks, and added `PrivacyInfo.xcprivacy` (UserDefaults `CA92.1`, no tracking).
+  - Refreshed `README.md`, `docs/requirements.md`, `docs/project-plan.md`, `docs/setup-and-deployment.md`, and `docs/release-runbook.md` for HallBeacon `v1.2.0`: HallBeacon product name, `https://hallbeacon.app` multi-tenant URLs, `hallbeacon.db`, the HallBeacon header / tenant door-logo split, and the `hallbeacon-prod-1` production layout, while keeping explicit legacy `lbcsigns.hipfog.com` compatibility notes.
+  - Updated the MDM `AppConfigSpec.xml` descriptions and `docs/apple-app-setup.md` with HallBeacon pairing, Apple Business Manager / MDM configuration guidance (do not put expiring pairing codes in MDM), and paste-ready Apple App Review notes. iOS build workflow now also runs on `feat/multi-tenant-saas`.
+
+### Upgrade Notes
+- `MULTI_TENANT_ONLY` defaults to `false`, so existing single-tenant deployments (e.g., `lbcsigns.hipfog.com`) keep their current behavior without changes.
+- Multi-tenant hosts should set `MULTI_TENANT_ONLY=true` and pin `DB_PATH` explicitly (e.g., `/app/data/hallbeacon.db`) in `.env`.
+- Because the Compose service/container name changed to `hallbeacon`, any reverse proxy or scripts that reference `classroom-display` must be updated, and old local containers recreated with `docker compose up -d --build`.
+- `BUILD_ID` is bumped to `v1.2.0`; deployed wall iPads reload on their next poll when `buildId` changes.
+
+---
+
 ## [v1.1.0](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.1.0) — Room Themes, Overnight Mode, Unoccupied Rooms, Class Dates & Account Recovery
 **GitHub Release:** https://github.com/aingalsbe/HallBeacon/releases/tag/v1.1.0  
 **Tag:** `v1.1.0`  

@@ -1,7 +1,7 @@
-# HallBeacon — Requirements (v1.0)
+# HallBeacon — Requirements (v1.2.0)
 
 ## 1. Project Goal
-Provide a secure, concurrency-safe, easy-to-update digital signage system for **30+ classroom doors** using wall-mounted iPads. Each iPad opens a room-specific web URL (`/?room=<ID>&kiosk=1`) that updates automatically based on the weekly schedule, per-class age groups, and live admin overrides.
+Provide a secure, concurrency-safe, easy-to-update digital signage system for **30+ classroom doors** using wall-mounted iPads. Each iPad opens a room-specific web URL (`https://hallbeacon.app/d/<org_slug>/<room_id>` in multi-tenant mode, or the legacy `/?room=<ID>&kiosk=1`) that updates automatically based on the weekly schedule, per-class age groups, and live admin overrides.
 
 ## 2. Core Functional Requirements
 1. **Hardened Server-Side `.xlsx` & `.csv` Schedule Upload**
@@ -13,7 +13,7 @@ Provide a secure, concurrency-safe, easy-to-update digital signage system for **
 
 2. **Per-Room iPad Door Display (30+ Rooms)**
    - Dedicated full-bleed responsive kiosk URL (`/?room=<ID>&kiosk=1`) with Safari Home Screen `manifest.webmanifest`, `viewport-fit=cover` safe-area insets, dynamic `theme-color` matching the active Age Group banner, fluid `vmin` scaling for any screen size or orientation (tablets, iPads, 1080p/4K displays), and no Exit Kiosk overlay on `?kiosk=1`.
-   - Displays **Room Name**, **Age Group Badge**, **Status** (`In Session`, `Up Next`, `Cancelled`, `Room Open`), **Current Class** (title, time window, leader, live progress bar with `"Ending soon"` <= 5 min), **30-min Up Next countdown**, **Next Class**, and **Server-Synced `America/Chicago` Clock** (the LBC logo lives in the main web header across all pages, not on door kiosks).
+   - Displays **Room Name**, **Age Group Badge**, **Status** (`In Session`, `Up Next`, `Cancelled`, `Room Open`), **Current Class** (title, time window, leader, live progress bar with `"Ending soon"` <= 5 min), **30-min Up Next countdown**, **Next Class**, and **Server-Synced `America/Chicago` Clock** (on tenant routes the top-left header shows the HallBeacon logo, and the bottom-left door display shows the organization's own logo, falling back to HallBeacon).
    - Supports admin-toggleable **Dark (default)** and **Light (`#FAF8F4` warm off-white)** themes.
    - Polls `/api/state` every 15 seconds with `ETag` (`304 Not Modified`), auto-reloads on new deploys (`buildId`), and falls back to `localStorage` cache with an `"Offline · showing saved schedule"` footer pill during church Wi-Fi drops.
 
@@ -34,6 +34,7 @@ Provide a secure, concurrency-safe, easy-to-update digital signage system for **
    - **Named Multi-Admin Auth:** `users` table (`super_admin` / `admin`) with Werkzeug `scrypt` password hashes, immediate session revocation upon deactivation, per-username + per-IP SQLite-backed rate limiting (`429` + `Retry-After`) behind `ProxyFix`, `X-CSRF-Token` enforcement on all mutating endpoints, 8-hour sliding HTTP-only Secure cookies, pure-DOM XSS elimination (zero `.innerHTML`), strict `script-src 'self'` CSP, and fail-fast secret checks in `APP_ENV=production`.
 
 ## 3. Non-Functional & Hosting Requirements
-- **Zero External Runtime CDNs:** Self-hosted compiled Tailwind CSS (`/assets/styles.css`), JS (`/assets/app.js`), and church logo (`/assets/LBC-logo.png`).
-- **Concurrency-Safe Persistence:** SQLite WAL at `/app/data/lbcsigns.db` mounted via Docker volume `./data:/app/data` with automatic `schedule.json` migration.
-- **Container Hardening:** Non-root `appuser` in `Dockerfile`, `/api/health` endpoint, Docker `HEALTHCHECK`, and HTTPS behind Nginx + Cloudflare SSL at `https://lbcsigns.hipfog.com`.
+- **Zero External Runtime CDNs:** Self-hosted compiled Tailwind CSS (`/assets/styles.css`), JS (`/assets/app.js`), HallBeacon brand assets, and organization logos (e.g., `/assets/LBC-logo.png` for `lbc`).
+- **Concurrency-Safe Persistence:** SQLite WAL mounted via Docker volume `./data:/app/data` with automatic `schedule.json` migration. New installs use `/app/data/hallbeacon.db`; when `DB_PATH` is unset, an existing legacy `/app/data/lbcsigns.db` is reused so it is never shadowed. Production `hallbeacon.app` pins `DB_PATH=/app/data/hallbeacon.db` for the tenant registry.
+- **Multi-Tenant Isolation (`v1.2.0`):** Each organization has its own SQLite database at `/app/data/tenants/<slug>.db`; the registry database tracks organizations. `MULTI_TENANT_ONLY=true` (HallBeacon, `https://hallbeacon.app`) serves the HallBeacon entry page at `/` and returns 404 for unscoped legacy APIs; `false` (default) keeps the legacy single-tenant behavior used by `https://lbcsigns.hipfog.com`.
+- **Container Hardening:** Non-root `appuser` in `Dockerfile`, `/api/health` endpoint, Docker `HEALTHCHECK`, and HTTPS behind Nginx + Cloudflare SSL at `https://hallbeacon.app` (production `hallbeacon-prod-1`, app bound to `127.0.0.1:3002`). The legacy single-tenant host `https://lbcsigns.hipfog.com` remains available separately.

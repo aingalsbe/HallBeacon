@@ -1,6 +1,6 @@
 # HallBeacon — Project Plan & Feature Roadmap
 
-- **Current Production Release:** [`v1.0.1`](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.0.1) (live at `https://lbcsigns.hipfog.com`)
+- **Current Production Release:** [`v1.2.0`](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.2.0) — HallBeacon multi-tenant SaaS, live at `https://hallbeacon.app`. The legacy single-tenant LBC host `https://lbcsigns.hipfog.com` stays on its previous release until HallBeacon multi-tenant is fully signed off.
 - **Release History:** See [CHANGELOG.md](../CHANGELOG.md)
 - **Archived `v1.0` Plan:** See [docs/archive/v1.0-production-readiness-plan.md](archive/v1.0-production-readiness-plan.md)
 - **Deployment Checklist:** See [docs/release-runbook.md](release-runbook.md)
@@ -12,7 +12,7 @@
 2. **Upload & Verify Master Schedule:** In **Upload Excel / CSV**, upload the `.xlsx`/`.csv` schedule, inspect the Preview & Diff report (0 errors), and click **Publish Schedule**. Spot-check multi-age rooms (`WC 101`, `224`, `230`, `232-234`) in the Door Display simulator.
 3. **Configure Each iPad:**
    - Join the church Wi-Fi (auto-join enabled, portal-free SSID).
-   - Open `https://lbcsigns.hipfog.com/?room=<ID>&kiosk=1` in Safari.
+   - Open `https://hallbeacon.app/d/<org_slug>/<room_id>?kiosk=1` in Safari (e.g., `https://hallbeacon.app/d/lbc/224?kiosk=1`), or use the HallBeacon iPad app (see [apple-app-setup.md](apple-app-setup.md)). Legacy single-tenant iPads use `https://lbcsigns.hipfog.com/?room=<ID>&kiosk=1`.
    - Tap **Share -> Add to Home Screen** (opens full-screen via `manifest.webmanifest`).
    - Set **Settings -> Display & Brightness -> Auto-Lock: Never** (fixed brightness ~60–70%, wall power connected).
    - Enable **Settings -> Accessibility -> Guided Access** with a passcode to lock the iPad onto the door sign.
@@ -30,7 +30,7 @@
 - **Audit Log Filtering, CSV Export & Retention:** Filter by user/action/date, export CSV, and prune records older than retention window.
 - **GitHub Actions CI:** Automated `pytest`, JS syntax check, Tailwind CSS drift check, and `pip-audit` on every push/PR.
 
-### `v1.2.0` — Date-Specific Exceptions & Holiday Schedules (`feat/date-specific-exceptions`)
+### Date-Specific Exceptions & Holiday Schedules (`feat/date-specific-exceptions`) — *future; originally drafted as `v1.2.0`, which shipped as the HallBeacon multi-tenant SaaS & rebrand release*
 - Activate the pre-provisioned `classes.date` (`YYYY-MM-DD`) column with deterministic precedence: **Dated Admin Override > Uploaded Date Row > Recurring Weekly Template**.
 - Support optional `Date` column and one-date cancellations/moves in `.xlsx`/`.csv` uploads, preview diff, exporter, and template.
 - Admin **Special Dates & Holidays** panel (including one-click campus-wide holiday/snow-day cancellations) and **auto-expiring Room Notices** (`note_expires_at`).

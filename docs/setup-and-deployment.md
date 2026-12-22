@@ -1,10 +1,11 @@
-# HallBeacon — Setup & Deployment Guide (v1.0)
+# HallBeacon — Setup & Deployment Guide (v1.2.0)
 
 ## 1. Architecture Summary
-- **Frontend:** Self-hosted HTML + compiled Tailwind CSS (`/assets/styles.css`) + modular vanilla JS (`/assets/app.js`) + `manifest.webmanifest` + `/assets/LBC-logo.png` (zero runtime external CDNs).
+- **Frontend:** Self-hosted HTML + compiled Tailwind CSS (`/assets/styles.css`) + modular vanilla JS (`/assets/app.js`) + `manifest.webmanifest` + HallBeacon brand assets and organization logos (e.g., `/assets/LBC-logo.png` for `lbc`) (zero runtime external CDNs).
 - **Backend:** Python 3.12 + Flask + Gunicorn (`server:app`, non-root `appuser`, Docker `HEALTHCHECK` on `/api/health`).
-- **Persistence:** SQLite in WAL mode at `/app/data/lbcsigns.db` mounted to `./data` on the host (auto-migrates legacy `schedule.json` on first boot and saves `schedule.json.migrated.bak`).
-- **Reverse Proxy:** Nginx container on `hipfog-network` + Cloudflare SSL terminating HTTPS for `lbcsigns.hipfog.com`.
+- **Persistence:** SQLite in WAL mode mounted to `./data` on the host (auto-migrates legacy `schedule.json` on first boot and saves `schedule.json.migrated.bak`). New installs use `/app/data/hallbeacon.db`; when `DB_PATH` is unset, an existing legacy `/app/data/lbcsigns.db` is reused so it is never shadowed. In multi-tenant mode the registry is `hallbeacon.db` and each organization has its own `/app/data/tenants/<slug>.db`.
+- **Multi-Tenant Mode:** `MULTI_TENANT_ONLY=true` (HallBeacon, `https://hallbeacon.app`) serves the HallBeacon entry page at `/`, with admin at `/a/<slug>` and door displays at `/d/<slug>/<room_id>`. `MULTI_TENANT_ONLY=false` (default) keeps the legacy single-tenant behavior.
+- **Reverse Proxy:** Nginx + Cloudflare SSL terminating HTTPS for `hallbeacon.app`, proxying to the app bound on `127.0.0.1:3002`. The legacy single-tenant host `lbcsigns.hipfog.com` runs separately behind an Nginx container on `hipfog-network`.
 
 ## 2. Local Development (Windows / WSL 2 / Docker Desktop)
 1. Copy `.env.example` to `.env` (never commit `.env`):
@@ -31,16 +32,45 @@
 Run inside the container (or local `.venv`) for initial hashing or emergency recovery:
 ```bash
 # Generate a Werkzeug scrypt password hash for .env (INITIAL_ADMIN_PASSWORD_HASH)
-docker compose exec lbcsigns python -m app.cli hash-password
+docker compose exec hallbeacon python -m app.cli hash-password
 
 # Create a new super_admin or admin account directly in SQLite
-docker compose exec lbcsigns python -m app.cli create-admin --username justin --display-name "Justin Pedigo" --role admin
+docker compose exec hallbeacon python -m app.cli create-admin --username justin --display-name "Justin Pedigo" --role admin
 
 # Reset a locked-out user's password and clear rate-limit lockouts
-docker compose exec lbcsigns python -m app.cli reset-password --username admin
+docker compose exec hallbeacon python -m app.cli reset-password --username admin
 ```
 
-## 4. DigitalOcean Production Deployment (`lbcsigns.hipfog.com`)
+## 4. HallBeacon Production Deployment (`hallbeacon.app`, `hallbeacon-prod-1`)
+Production layout on the `hallbeacon-prod-1` droplet:
+- **App checkout:** `/root/hallbeacon/src` (git, remote `https://github.com/aingalsbe/HallBeacon.git`, branch `main`).
+- **Compose file:** untracked `/root/hallbeacon/compose.yaml` — service/container `hallbeacon`, `build: ./src`, `env_file: .env`, `PORT=3002`, published only on `127.0.0.1:3002`, volume `./data:/app/data`. Run `docker compose` from `/root/hallbeacon`.
+- **Data:** `/root/hallbeacon/data/hallbeacon.db` (tenant registry) and `/root/hallbeacon/data/tenants/<slug>.db` (e.g., `tenants/lbc.db`).
+- **`.env`:** `/root/hallbeacon/.env` with `APP_ENV=production`, `MULTI_TENANT_ONLY=true`, and `DB_PATH=/app/data/hallbeacon.db` (never commit `.env`).
+- **Reverse proxy:** Nginx on the droplet terminates HTTPS for `hallbeacon.app` / `www.hallbeacon.app` and proxies to `http://127.0.0.1:3002`.
+- **Backups:** daily cron `0 9 * * * /usr/local/bin/hallbeacon-backup.sh` writes consistent SQLite backups of `hallbeacon.db` and every `tenants/*.db` to `/root/hallbeacon/backups` and uploads them offsite.
+
+Deploy an approved release:
+```bash
+cd /root/hallbeacon/src
+git fetch origin --tags
+git checkout main
+git pull --ff-only origin main
+cd /root/hallbeacon
+docker compose up -d --build
+docker ps --filter name=hallbeacon
+curl -fsS https://hallbeacon.app/api/health
+```
+
+Admin CLI on this host (service `hallbeacon`):
+```bash
+cd /root/hallbeacon
+docker compose exec hallbeacon python -m app.cli reset-password --username admin
+```
+
+## 5. Legacy Single-Tenant Deployment (`lbcsigns.hipfog.com`)
+> The legacy LBC single-tenant host is intentionally left on its previous release until HallBeacon multi-tenant is fully signed off. The details below describe that legacy host only.
+
 ### `compose.yml`
 ```yaml
 services:
@@ -87,7 +117,7 @@ SMTP_PORT=587
 SMTP_USERNAME=signs@example.org
 SMTP_PASSWORD=<app-password-or-smtp-key>
 SMTP_FROM_EMAIL=signs@example.org
-SMTP_FROM_NAME="LBC Classroom Signs"
+SMTP_FROM_NAME="HallBeacon"
 SMTP_USE_TLS=true
 SMTP_USE_SSL=false
 PASSWORD_RESET_TTL_MINUTES=60
