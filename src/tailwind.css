@@ -4,35 +4,35 @@
 
 /* Self-hosted curated display fonts (zero external CDNs, 100% offline iPad safe) */
 @font-face {
-  font-family: "LBC Fredoka";
+  font-family: "HB Fredoka";
   src: url("/assets/fonts/fredoka-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "LBC Oswald";
+  font-family: "HB Oswald";
   src: url("/assets/fonts/oswald-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "LBC Montserrat";
+  font-family: "HB Montserrat";
   src: url("/assets/fonts/montserrat-extrabold.woff2") format("woff2");
   font-weight: 800;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "LBC Merriweather";
+  font-family: "HB Merriweather";
   src: url("/assets/fonts/merriweather-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "LBC Caveat";
+  font-family: "HB Caveat";
   src: url("/assets/fonts/caveat-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;

@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from app import create_app
+from app.config import load_config
 from app.db import connect, init_db, utc_now_iso
 
 
@@ -20,7 +21,7 @@ def login_as_admin(client, username="admin", password="TestPassword123!"):
 
 @pytest.fixture
 def app_instance(tmp_path):
-    db_path = tmp_path / "lbcsigns.db"
+    db_path = tmp_path / "hallbeacon.db"
     app = create_app(
         {
             "TESTING": True,
@@ -89,7 +90,7 @@ def test_legacy_json_auto_migration_and_idempotency(tmp_path):
     }
     legacy_path.write_text(json.dumps(legacy_data), encoding="utf-8")
 
-    db_path = tmp_path / "lbcsigns.db"
+    db_path = tmp_path / "hallbeacon.db"
     app1 = create_app({"TESTING": True, "DB_PATH": db_path, "LEGACY_JSON_PATH": legacy_path})
     res = app1.test_client().get("/api/state")
     assert res.status_code == 200
@@ -382,7 +383,7 @@ def test_multithreaded_wal_concurrency(app_instance):
 
 def test_multiprocess_wal_concurrency(tmp_path):
     """Simulate 2 Gunicorn OS worker processes writing simultaneously to the same SQLite WAL DB."""
-    db_path = tmp_path / "mp_lbcsigns.db"
+    db_path = tmp_path / "mp_hallbeacon.db"
     init_db(db_path)
 
     worker_script = (
@@ -426,3 +427,92 @@ def test_multiprocess_wal_concurrency(tmp_path):
         assert count == 50
     finally:
         conn.close()
+
+
+def _isolate_data_dir(monkeypatch, data_dir: Path) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.delenv("DATA_FILE", raising=False)
+
+
+def test_default_db_path_is_hallbeacon_before_sqlite_opens(tmp_path, monkeypatch):
+    data_dir = tmp_path / "fresh"
+    _isolate_data_dir(monkeypatch, data_dir)
+
+    cfg = load_config()
+    hallbeacon_db = data_dir / "hallbeacon.db"
+    assert cfg["DB_PATH"] == hallbeacon_db
+    assert not hallbeacon_db.exists()
+    assert not (data_dir / "lbcsigns.db").exists()
+
+    app = create_app(
+        {
+            "TESTING": True,
+            "APP_ENV": "development",
+            "SECRET_KEY": "test-secret-key-for-unit-tests-32bytes!",
+            "INITIAL_ADMIN_PASSWORD": "TestPassword123!",
+        }
+    )
+    assert app.config["DB_PATH"] == hallbeacon_db
+    assert hallbeacon_db.exists()
+    assert not (data_dir / "lbcsigns.db").exists()
+
+
+def test_preinit_fallback_uses_existing_lbcsigns_db(tmp_path, monkeypatch):
+    data_dir = tmp_path / "legacy"
+    _isolate_data_dir(monkeypatch, data_dir)
+    legacy_db = data_dir / "lbcsigns.db"
+    hallbeacon_db = data_dir / "hallbeacon.db"
+
+    marker = sqlite3.connect(legacy_db)
+    marker.execute("CREATE TABLE legacy_marker (id INTEGER)")
+    marker.commit()
+    marker.close()
+
+    cfg = load_config()
+    assert cfg["DB_PATH"] == legacy_db
+    assert not hallbeacon_db.exists()
+
+    app = create_app(
+        {
+            "TESTING": True,
+            "APP_ENV": "development",
+            "SECRET_KEY": "test-secret-key-for-unit-tests-32bytes!",
+            "INITIAL_ADMIN_PASSWORD": "TestPassword123!",
+        }
+    )
+    assert app.config["DB_PATH"] == legacy_db
+    assert not hallbeacon_db.exists()
+    assert not (data_dir / "hallbeacon.db-wal").exists()
+
+    health = app.test_client().get("/api/health")
+    assert health.status_code == 200
+    conn = sqlite3.connect(legacy_db)
+    try:
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'legacy_marker'"
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def test_existing_hallbeacon_db_is_preferred_and_explicit_db_path_wins(tmp_path, monkeypatch):
+    data_dir = tmp_path / "both"
+    _isolate_data_dir(monkeypatch, data_dir)
+    hallbeacon_db = data_dir / "hallbeacon.db"
+    legacy_db = data_dir / "lbcsigns.db"
+    hallbeacon_db.write_bytes(b"")
+    legacy_db.write_bytes(b"")
+
+    cfg = load_config()
+    assert cfg["DB_PATH"] == hallbeacon_db
+    assert hallbeacon_db.read_bytes() == b""
+    assert legacy_db.read_bytes() == b""
+
+    explicit = tmp_path / "custom.db"
+    monkeypatch.setenv("DB_PATH", str(explicit))
+    explicit_cfg = load_config()
+    assert explicit_cfg["DB_PATH"] == explicit
+    assert hallbeacon_db.read_bytes() == b""
+    assert not explicit.exists()

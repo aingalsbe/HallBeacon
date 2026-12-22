@@ -1,4 +1,4 @@
-# LBC Room Signs — Setup & Deployment Guide (v1.0)
+# HallBeacon — Setup & Deployment Guide (v1.0)
 
 ## 1. Architecture Summary
 - **Frontend:** Self-hosted HTML + compiled Tailwind CSS (`/assets/styles.css`) + modular vanilla JS (`/assets/app.js`) + `manifest.webmanifest` + `/assets/LBC-logo.png` (zero runtime external CDNs).

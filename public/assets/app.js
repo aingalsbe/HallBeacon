@@ -16,11 +16,11 @@ let scheduleList = [];
 let themesList = [];
 let fontPresets = [
   { id: 'clean', label: 'Clean Sans (Default)', stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
-  { id: 'playful', label: 'Playful / VBS Rounded (Fredoka)', stack: '"LBC Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif' },
-  { id: 'bold', label: 'Bold Impact (Oswald)', stack: '"LBC Oswald", "Arial Narrow", Impact, sans-serif' },
-  { id: 'modern', label: 'Modern Geometric (Montserrat)', stack: '"LBC Montserrat", "Segoe UI", Roboto, sans-serif' },
-  { id: 'classic', label: 'Classic Serif (Merriweather)', stack: '"LBC Merriweather", Georgia, "Times New Roman", serif' },
-  { id: 'handcrafted', label: 'Handcrafted Display (Caveat)', stack: '"LBC Caveat", "Brush Script MT", cursive' }
+  { id: 'playful', label: 'Playful / VBS Rounded (Fredoka)', stack: '"HB Fredoka", "Arial Rounded MT Bold", "Segoe UI", sans-serif' },
+  { id: 'bold', label: 'Bold Impact (Oswald)', stack: '"HB Oswald", "Arial Narrow", Impact, sans-serif' },
+  { id: 'modern', label: 'Modern Geometric (Montserrat)', stack: '"HB Montserrat", "Segoe UI", Roboto, sans-serif' },
+  { id: 'classic', label: 'Classic Serif (Merriweather)', stack: '"HB Merriweather", Georgia, "Times New Roman", serif' },
+  { id: 'handcrafted', label: 'Handcrafted Display (Caveat)', stack: '"HB Caveat", "Brush Script MT", cursive' }
 ];
 let graphicSlots = [
   { id: 'background', label: 'Background', defaultLabel: 'Background', hint: 'Full-bleed canvas behind class cards' },

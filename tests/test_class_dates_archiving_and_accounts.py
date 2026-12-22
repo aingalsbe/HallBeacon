@@ -584,11 +584,40 @@ def test_resend_http_email_api_delivery_and_error_fallback(tmp_path, monkeypatch
     req = captured[0]
     assert req["url"] == "https://api.resend.com/emails"
     assert req["headers"]["Authorization"] == "Bearer re_test_fake_key"
-    assert req["headers"]["User-agent"] == "LBCClassroomSigns/1.1"
+    assert req["headers"]["User-agent"] == "HallBeacon/1.1"
     assert req["body"]["from"] == "LBC Classroom Signs <noreply@hipfog.com>"
+    assert req["body"]["subject"] == "Password Recovery — LBC Classroom Signs"
+    assert "unlocked your LBC Classroom Signs account" in req["body"]["text"]
+    assert "LBC Classroom Signs — Password Recovery" in req["body"]["html"]
     assert req["body"]["to"] == ["sarah@church.org"]
     assert link_data["resetUrl"] in req["body"]["text"]
     assert link_data["resetUrl"] in req["body"]["html"]
+
+    from app.config import load_config
+    from app.services.mailer import send_recovery_email
+
+    monkeypatch.delenv("EMAIL_FROM_NAME", raising=False)
+    monkeypatch.delenv("SMTP_FROM_NAME", raising=False)
+    assert load_config()["SMTP_FROM_NAME"] == "HallBeacon"
+
+    captured.clear()
+    send_recovery_email(
+        {
+            "RESEND_API_KEY": "re_test_fake_key",
+            "EMAIL_FROM": "noreply@hipfog.com",
+            "RESEND_API_URL": "https://api.resend.com/emails",
+        },
+        to_email="sarah@church.org",
+        display_name="Sarah Miller",
+        username="sarah",
+        reset_url="https://hallbeacon.app/?reset=default-name",
+    )
+    default_req = captured[0]
+    assert default_req["headers"]["User-agent"] == "HallBeacon/1.1"
+    assert default_req["body"]["from"] == "HallBeacon <noreply@hipfog.com>"
+    assert default_req["body"]["subject"] == "Password Recovery — HallBeacon"
+    assert "unlocked your HallBeacon account" in default_req["body"]["text"]
+    assert "HallBeacon — Password Recovery" in default_req["body"]["html"]
 
     # If Resend rejects with HTTP 403/422, endpoint still returns copyable recovery link + clear error
     def failing_urlopen(req, timeout=10):

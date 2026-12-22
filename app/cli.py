@@ -144,7 +144,7 @@ def cmd_list_tenants(_args, config):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m app.cli", description="LBC Classroom Signs admin CLI")
+    parser = argparse.ArgumentParser(prog="python -m app.cli", description="HallBeacon admin CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_hash = sub.add_parser("hash-password", help="Generate a Werkzeug password hash for INITIAL_ADMIN_PASSWORD_HASH")

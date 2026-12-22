@@ -33,6 +33,22 @@ def _parse_bool(val, default=False) -> bool:
     return str(val).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _default_db_path(data_dir: Path) -> Path:
+    """Pick the SQLite file before any connection can create one.
+
+    Used only when DB_PATH is unset. An existing hallbeacon.db wins. Otherwise
+    an existing lbcsigns.db is kept so a new empty hallbeacon.db cannot shadow
+    the legacy database. Fresh installs use hallbeacon.db.
+    """
+    hallbeacon_db = data_dir / "hallbeacon.db"
+    legacy_db = data_dir / "lbcsigns.db"
+    if hallbeacon_db.exists():
+        return hallbeacon_db
+    if legacy_db.exists():
+        return legacy_db
+    return hallbeacon_db
+
+
 def load_config(overrides=None):
     app_env = os.environ.get("APP_ENV", "development").strip().lower()
     is_prod = app_env == "production"
@@ -46,7 +62,7 @@ def load_config(overrides=None):
         legacy_json_path = data_dir / "schedule.json"
 
     db_path_env = os.environ.get("DB_PATH")
-    db_path = Path(db_path_env) if db_path_env else (data_dir / "lbcsigns.db")
+    db_path = Path(db_path_env) if db_path_env else _default_db_path(data_dir)
 
     secret_key = os.environ.get("SESSION_SECRET", "" if is_prod else "dev-secret-change-in-production")
     cookie_secure = _parse_bool(os.environ.get("COOKIE_SECURE"), default=is_prod)
@@ -89,7 +105,7 @@ def load_config(overrides=None):
         "SMTP_USERNAME": os.environ.get("SMTP_USERNAME", "").strip(),
         "SMTP_PASSWORD": os.environ.get("SMTP_PASSWORD", ""),
         "SMTP_FROM_EMAIL": os.environ.get("SMTP_FROM_EMAIL", "").strip(),
-        "SMTP_FROM_NAME": os.environ.get("SMTP_FROM_NAME", "LBC Classroom Signs").strip(),
+        "SMTP_FROM_NAME": os.environ.get("SMTP_FROM_NAME", "HallBeacon").strip(),
         "SMTP_USE_TLS": _parse_bool(os.environ.get("SMTP_USE_TLS"), default=True),
         "SMTP_USE_SSL": _parse_bool(os.environ.get("SMTP_USE_SSL"), default=False),
         "SMTP_TIMEOUT_SECONDS": int(os.environ.get("SMTP_TIMEOUT_SECONDS", "10")),

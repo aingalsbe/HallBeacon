@@ -1,4 +1,4 @@
-# LBC Classroom Signs — Release & Deploy Runbook (`v1.x+`)
+# HallBeacon — Release & Deploy Runbook (`v1.x+`)
 
 A simple, repeatable checklist for shipping future updates (`v1.0.1`, `v1.1.0`, etc.) now that **`v1.0.0`** is live on DigitalOcean (`https://lbcsigns.hipfog.com`).
 
@@ -27,7 +27,7 @@ A simple, repeatable checklist for shipping future updates (`v1.0.1`, `v1.1.0`, 
 ### Phase 1 — Prepare & Test Locally *(Antigravity)*
 1. Work on a feature branch (e.g., `feat/...` — never directly on `main`).
 2. Rebuild `public/assets/styles.css` if any Tailwind classes changed.
-3. Bump `BUILD_ID` in `app/config.py` to `vX.Y.Z` *(triggers wall iPads to auto-refresh cleanly once deployed)* and add the new release notes + GitHub Release URL (`https://github.com/aingalsbe/LBCClassroomSigns/releases/tag/vX.Y.Z`) to `CHANGELOG.md`.
+3. Bump `BUILD_ID` in `app/config.py` to `vX.Y.Z` *(triggers wall iPads to auto-refresh cleanly once deployed)* and add the new release notes + GitHub Release URL (`https://github.com/aingalsbe/HallBeacon/releases/tag/vX.Y.Z`) to `CHANGELOG.md`.
 4. Run the full automated test suite (`pytest -v`) and `node --check public/assets/app.js`.
 5. Rebuild local Docker (`docker compose up -d --build`) and verify `http://localhost:8080/api/health`.
 
@@ -94,7 +94,7 @@ Confirm:
 - Check one kiosk URL (`https://lbcsigns.hipfog.com/?room=WC%20101&kiosk=1`) — wall iPads pick up the new `buildId` automatically within ~15 seconds.
 
 #### 3. Publish the GitHub Release *(30 seconds)*
-Open `https://github.com/aingalsbe/LBCClassroomSigns/releases/new`, select tag **`vX.Y.Z`**, paste the release notes from `CHANGELOG.md`, and click **Publish release**.
+Open `https://github.com/aingalsbe/HallBeacon/releases/new`, select tag **`vX.Y.Z`**, paste the release notes from `CHANGELOG.md`, and click **Publish release**.
 
 ---
 
