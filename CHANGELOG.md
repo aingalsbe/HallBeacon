@@ -5,6 +5,24 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
+## [Unreleased] — hallbeaconsigns.com site & iPad App Store Review prep
+
+### Overview
+Prepares HallBeacon for public free App Store distribution as an **iPad-only** app and adds the static marketing, support, privacy, and terms website for `https://hallbeaconsigns.com`. `hallbeacon.app` continues to serve the multi-tenant app. This entry is unreleased: it is not a tagged `vX.Y.Z` release, and `BUILD_ID` is unchanged.
+
+### Highlights
+- **iPad-only App Store binary:** `apple/HallBeacon/project.yml` sets `TARGETED_DEVICE_FAMILY: "2"` so the app targets iPad only and does not require iPhone screenshots.
+- **Setup Privacy Policy link:** The HallBeacon Setup screen links to `https://hallbeaconsigns.com/privacy` (App Store Review Guideline 5.1.1(i)). Existing native features remain: `ITSAppUsesNonExemptEncryption: false`, `PrivacyInfo.xcprivacy` (Data Not Collected), camera use for QR pairing, Keychain admin PIN, hidden corner unlock, screen keep-awake, MDM `com.apple.configuration.managed`, and Try Demo.
+- **Static site in `site/`:** Self-contained pages for `/`, `/support`, `/privacy`, and `/terms`, published as HipFog LLC with email-only contact `support@hallbeaconsigns.com`. Clean URLs match Nginx `try_files $uri $uri.html $uri/ =404;`.
+- **Hostname split on `hallbeacon-prod-1`:** Documented Nginx configuration serves `site/` for `hallbeaconsigns.com` while `hallbeacon.app` keeps proxying the Flask app, including `/d/`, `/a/`, `/pair`, and `/api/`.
+- **App Store documentation:** `docs/apple-app-setup.md` records public free distribution, iPad-only screenshots, Marketing/Support/Privacy/Terms URLs, Guideline 4.2 review notes, Try Demo plus the `demo` organization, and LBC ABM/MDM deployment steps.
+
+### Upgrade Notes
+- After this change is deployed, add the `hallbeaconsigns.com` Nginx server block on `hallbeacon-prod-1` without altering the existing `hallbeacon.app` proxy.
+- App Store Connect metadata should use Marketing `https://hallbeaconsigns.com`, Support `https://hallbeaconsigns.com/support`, Privacy `https://hallbeaconsigns.com/privacy`, and contact `support@hallbeaconsigns.com`.
+
+---
+
 ## [v1.2.0](https://github.com/aingalsbe/HallBeacon/releases/tag/v1.2.0) — HallBeacon Multi-Tenant SaaS & Rebrand
 **GitHub Release:** https://github.com/aingalsbe/HallBeacon/releases/tag/v1.2.0  
 **Tag:** `v1.2.0`  

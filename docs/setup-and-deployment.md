@@ -5,7 +5,8 @@
 - **Backend:** Python 3.12 + Flask + Gunicorn (`server:app`, non-root `appuser`, Docker `HEALTHCHECK` on `/api/health`).
 - **Persistence:** SQLite in WAL mode mounted to `./data` on the host (auto-migrates legacy `schedule.json` on first boot and saves `schedule.json.migrated.bak`). New installs use `/app/data/hallbeacon.db`; when `DB_PATH` is unset, an existing legacy `/app/data/lbcsigns.db` is reused so it is never shadowed. In multi-tenant mode the registry is `hallbeacon.db` and each organization has its own `/app/data/tenants/<slug>.db`.
 - **Multi-Tenant Mode:** `MULTI_TENANT_ONLY=true` (HallBeacon, `https://hallbeacon.app`) serves the HallBeacon entry page at `/`, with admin at `/a/<slug>` and door displays at `/d/<slug>/<room_id>`. `MULTI_TENANT_ONLY=false` (default) keeps the legacy single-tenant behavior.
-- **Reverse Proxy:** Nginx + Cloudflare SSL terminating HTTPS for `hallbeacon.app`, proxying to the app bound on `127.0.0.1:3002`. The legacy single-tenant host `lbcsigns.hipfog.com` runs separately behind an Nginx container on `hipfog-network`.
+- **Reverse Proxy:** Nginx + Cloudflare SSL terminating HTTPS for `hallbeacon.app`, proxying to the app bound on `127.0.0.1:3002`. The same droplet also serves the static HallBeacon site for `hallbeaconsigns.com` from `site/` (`/`, `/support`, `/privacy`, `/terms`) via a hostname split, without changing `hallbeacon.app` routes. The legacy single-tenant host `lbcsigns.hipfog.com` runs separately behind an Nginx container on `hipfog-network`.
+- **Public contact:** `support@hallbeaconsigns.com`. The iPad app is iPad-only (`TARGETED_DEVICE_FAMILY: "2"`) and links to `https://hallbeaconsigns.com/privacy` from Setup.
 
 ## 2. Local Development (Windows / WSL 2 / Docker Desktop)
 1. Copy `.env.example` to `.env` (never commit `.env`):
@@ -47,8 +48,53 @@ Production layout on the `hallbeacon-prod-1` droplet:
 - **Compose file:** untracked `/root/hallbeacon/compose.yaml` — service/container `hallbeacon`, `build: ./src`, `env_file: .env`, `PORT=3002`, published only on `127.0.0.1:3002`, volume `./data:/app/data`. Run `docker compose` from `/root/hallbeacon`.
 - **Data:** `/root/hallbeacon/data/hallbeacon.db` (tenant registry) and `/root/hallbeacon/data/tenants/<slug>.db` (e.g., `tenants/lbc.db`).
 - **`.env`:** `/root/hallbeacon/.env` with `APP_ENV=production`, `MULTI_TENANT_ONLY=true`, and `DB_PATH=/app/data/hallbeacon.db` (never commit `.env`).
-- **Reverse proxy:** Nginx on the droplet terminates HTTPS for `hallbeacon.app` / `www.hallbeacon.app` and proxies to `http://127.0.0.1:3002`.
+- **Reverse proxy:** Nginx on the droplet terminates HTTPS for `hallbeacon.app` / `www.hallbeacon.app` and proxies to `http://127.0.0.1:3002`. A separate `server_name` for `hallbeaconsigns.com` serves the static files in `/root/hallbeacon/src/site` with `try_files $uri $uri.html $uri/ =404;`. Keep the `hallbeacon.app` block unchanged so `/`, `/d/`, `/a/`, `/pair`, and `/api/` stay on the app.
+- **Marketing site:** `site/index.html`, `site/support.html`, `site/privacy.html`, and `site/terms.html` publish HallBeacon product, setup, privacy, and terms pages. Public support is `support@hallbeaconsigns.com`.
 - **Backups:** daily cron `0 9 * * * /usr/local/bin/hallbeacon-backup.sh` writes consistent SQLite backups of `hallbeacon.db` and every `tenants/*.db` to `/root/hallbeacon/backups` and uploads them offsite.
+
+### Nginx hostname split (`hallbeaconsigns.com` + `hallbeacon.app`)
+`hallbeacon.app` continues to proxy to the Flask app. `hallbeaconsigns.com` is static only:
+
+```nginx
+# hallbeaconsigns.com — static marketing / support / privacy / terms
+server {
+    listen 80;
+    listen [::]:80;
+    server_name hallbeaconsigns.com www.hallbeaconsigns.com;
+    return 301 https://hallbeaconsigns.com$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name www.hallbeaconsigns.com;
+    return 301 https://hallbeaconsigns.com$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name hallbeaconsigns.com;
+
+    root /root/hallbeacon/src/site;
+    index index.html;
+
+    location / {
+        try_files $uri $uri.html $uri/ =404;
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+        expires 7d;
+        add_header Cache-Control "public";
+    }
+}
+
+# hallbeacon.app remains a separate server_name that proxies to http://127.0.0.1:3002
+# and continues to serve /, /d/, /a/, /pair, and /api/.
+```
+
+Use the droplet’s existing TLS certificate paths for `hallbeaconsigns.com`. After Nginx is reloaded, `https://hallbeaconsigns.com/support` should resolve `site/support.html`.
 
 Deploy an approved release:
 ```bash
@@ -60,6 +106,7 @@ cd /root/hallbeacon
 docker compose up -d --build
 docker ps --filter name=hallbeacon
 curl -fsS https://hallbeacon.app/api/health
+curl -fsSI https://hallbeaconsigns.com/support
 ```
 
 Admin CLI on this host (service `hallbeacon`):

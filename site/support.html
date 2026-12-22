@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="description" content="HallBeacon support and setup guide for iPad pairing, MDM Managed App Configuration, and Single App Mode." />
+  <title>Support · HallBeacon</title>
+  <link rel="icon" href="/assets/hallbeacon-touch.png" />
+  <link rel="apple-touch-icon" href="/assets/hallbeacon-touch.png" />
+  <link rel="stylesheet" href="/assets/site.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <img src="/assets/hallbeacon-mark-on-light.svg" alt="HallBeacon" />
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/support" aria-current="page">Support</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap page">
+    <div class="kicker">Setup and help</div>
+    <h1>Support</h1>
+    <p class="lede">Pair a display, configure Apple Business Manager, or write to <a href="mailto:support@hallbeaconsigns.com">support@hallbeaconsigns.com</a>.</p>
+
+    <div class="prose">
+      <h2>Pairing methods</h2>
+      <p>The HallBeacon iPad app defaults to <code>https://hallbeacon.app</code>. Pair a room in any of these ways:</p>
+      <ul>
+        <li><strong>6-digit code.</strong> An organization admin creates a short-lived pairing code. Enter it on the Setup screen and tap Pair Display. You can also open <a href="https://hallbeacon.app/pair">hallbeacon.app/pair</a>.</li>
+        <li><strong>QR code.</strong> Tap Scan QR and scan a display link such as <code>https://hallbeacon.app/d/&lt;org&gt;/&lt;room&gt;</code>, a <code>/pair?code=</code> link, a bare 6-digit code, or a JSON setup payload.</li>
+        <li><strong>Manual setup.</strong> Enter the server URL, organization slug, and room, then tap Load Rooms.</li>
+        <li><strong>Try Demo.</strong> Preview a built-in sample door sign with no account and no server.</li>
+      </ul>
+      <p>After a room is selected, set a local admin PIN and tap Lock Room &amp; Start Display. To return to setup, hold the bottom-left corner for 2 seconds (or tap that corner 5 times) and enter the PIN.</p>
+
+      <h2>MDM Managed App Configuration</h2>
+      <p>Supervised iPads can receive these keys from <code>com.apple.configuration.managed</code>. Do not put a pairing code in MDM; codes expire in about 15 minutes. Use <code>orgSlug</code> and <code>roomId</code> for unattended installs.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>serverURL</code></td>
+              <td>HallBeacon server. Use <code>https://hallbeacon.app</code> unless the iPad stays on a legacy single-tenant host.</td>
+            </tr>
+            <tr>
+              <td><code>orgSlug</code></td>
+              <td>Organization slug, such as <code>lbc</code>. Leave blank only for a legacy single-tenant server.</td>
+            </tr>
+            <tr>
+              <td><code>roomId</code></td>
+              <td>Exact room ID shown on the door display, such as <code>WC 101</code>.</td>
+            </tr>
+            <tr>
+              <td><code>locked</code></td>
+              <td><code>true</code> boots straight into the locked door display when <code>roomId</code> is set.</td>
+            </tr>
+            <tr>
+              <td><code>allowLocalUnlock</code></td>
+              <td><code>true</code> keeps the on-device PIN unlock. <code>false</code> leaves room changes to MDM only.</td>
+            </tr>
+            <tr>
+              <td><code>adminPin</code></td>
+              <td>Optional MDM-managed PIN required to unlock App Management on the iPad.</td>
+            </tr>
+            <tr>
+              <td><code>useASAM</code></td>
+              <td><code>true</code> requests Autonomous Single App Mode when the room is locked. The bundle ID <code>com.hipfog.hallbeacon</code> must be allowlisted in MDM.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Single App Mode tips</h2>
+      <ul>
+        <li>Use supervised iPads enrolled in Apple Business Manager so the device stays dedicated to HallBeacon.</li>
+        <li>Enable Single App Mode or Autonomous Single App Mode in the MDM profile so the iPad returns to HallBeacon after a restart or iPadOS update.</li>
+        <li>Keep the iPad on wall power, disable Auto-Lock, and use a stable campus Wi-Fi network.</li>
+        <li>For a quick lab test without MDM, Guided Access in iPadOS Settings can lock the current app.</li>
+        <li>If <code>allowLocalUnlock</code> is false, staff cannot leave the door display from the iPad; change the room from MDM instead.</li>
+      </ul>
+
+      <h2>FAQ</h2>
+      <div class="faq">
+        <details>
+          <summary>Does the iPad app need an Apple ID signed in on the device?</summary>
+          <p>No. After the app is installed, pairing or MDM configuration is enough. Try Demo works with no account.</p>
+        </details>
+        <details>
+          <summary>Why did a pairing code fail?</summary>
+          <p>Codes expire quickly and can be used only for the room they were issued for. Ask an organization admin for a fresh code, or scan the current display QR.</p>
+        </details>
+        <details>
+          <summary>Can we keep using Safari instead of the app?</summary>
+          <p>Yes. A door display can still open at <code>https://hallbeacon.app/d/&lt;org&gt;/&lt;room&gt;</code>. The iPad app adds pairing, a local PIN, MDM configuration, and kiosk lock.</p>
+        </details>
+        <details>
+          <summary>Where do organization admins sign in?</summary>
+          <p>Open <a href="https://hallbeacon.app">hallbeacon.app</a> and enter the organization slug, or go directly to <code>/a/&lt;slug&gt;</code>.</p>
+        </details>
+        <details>
+          <summary>Is HallBeacon on the App Store yet?</summary>
+          <p>The iPad app is coming soon. This site will link to the public listing when it is available.</p>
+        </details>
+      </div>
+
+      <div class="contact">
+        <h2>Contact</h2>
+        <p>Email <a href="mailto:support@hallbeaconsigns.com">support@hallbeaconsigns.com</a>. HallBeacon is published by HipFog LLC. Include the organization slug and a short description of the iPad or admin issue.</p>
+        <p>Privacy: <a href="/privacy">Privacy Policy</a> · Terms: <a href="/terms">Terms of Service</a></p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div>© 2026 HipFog LLC · <a href="mailto:support@hallbeaconsigns.com">support@hallbeaconsigns.com</a></div>
+      <nav aria-label="Footer">
+        <a href="/">Home</a>
+        <a href="/support">Support</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

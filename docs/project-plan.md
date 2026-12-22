@@ -4,6 +4,7 @@
 - **Release History:** See [CHANGELOG.md](../CHANGELOG.md)
 - **Archived `v1.0` Plan:** See [docs/archive/v1.0-production-readiness-plan.md](archive/v1.0-production-readiness-plan.md)
 - **Deployment Checklist:** See [docs/release-runbook.md](release-runbook.md)
+- **Public site & iPad App Store prep:** Static pages for `https://hallbeaconsigns.com` live in [`site/`](../site/) (`/`, `/support`, `/privacy`, `/terms`). Support is `support@hallbeaconsigns.com`. The HallBeacon iPad app is iPad-only (`TARGETED_DEVICE_FAMILY: "2"`) and links to the Privacy Policy from Setup. See [apple-app-setup.md](apple-app-setup.md).
 
 ---
 
@@ -12,7 +13,7 @@
 2. **Upload & Verify Master Schedule:** In **Upload Excel / CSV**, upload the `.xlsx`/`.csv` schedule, inspect the Preview & Diff report (0 errors), and click **Publish Schedule**. Spot-check multi-age rooms (`WC 101`, `224`, `230`, `232-234`) in the Door Display simulator.
 3. **Configure Each iPad:**
    - Join the church Wi-Fi (auto-join enabled, portal-free SSID).
-   - Open `https://hallbeacon.app/d/<org_slug>/<room_id>?kiosk=1` in Safari (e.g., `https://hallbeacon.app/d/lbc/224?kiosk=1`), or use the HallBeacon iPad app (see [apple-app-setup.md](apple-app-setup.md)). Legacy single-tenant iPads use `https://lbcsigns.hipfog.com/?room=<ID>&kiosk=1`.
+   - Open `https://hallbeacon.app/d/<org_slug>/<room_id>?kiosk=1` in Safari (e.g., `https://hallbeacon.app/d/lbc/224?kiosk=1`), or use the HallBeacon iPad app (see [apple-app-setup.md](apple-app-setup.md)). The iPad app is iPad-only and includes a Setup Privacy Policy link to `https://hallbeaconsigns.com/privacy`. Legacy single-tenant iPads use `https://lbcsigns.hipfog.com/?room=<ID>&kiosk=1`.
    - Tap **Share -> Add to Home Screen** (opens full-screen via `manifest.webmanifest`).
    - Set **Settings -> Display & Brightness -> Auto-Lock: Never** (fixed brightness ~60–70%, wall power connected).
    - Enable **Settings -> Accessibility -> Guided Access** with a passcode to lock the iPad onto the door sign.
