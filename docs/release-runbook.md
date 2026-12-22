@@ -3,9 +3,9 @@
 A simple, repeatable checklist for shipping future updates (`v1.0.1`, `v1.1.0`, etc.) now that **`v1.0.0`** is live on DigitalOcean (`https://lbcsigns.hipfog.com`).
 
 > **Production Baseline (Already Configured on Droplet)**
-> - **Droplet path:** `/root/LBCClassroomSigns`
+> - **Droplet path:** `/root/HallBeacon`
 > - **Compose file:** Untracked `compose.yml` (service/container: `lbcsigns`, `PORT=3002`, `hipfog-network`, `./data:/app/data`) — Docker Compose uses this automatically, so `git pull` stays clean.
-> - **Database:** SQLite WAL at `/root/LBCClassroomSigns/data/lbcsigns.db`
+> - **Database:** SQLite WAL at `/root/HallBeacon/data/lbcsigns.db`
 > - **`.env` tip:** Always wrap values containing `$` (such as `scrypt` password hashes) in single quotes (`'...'`).
 
 ---
@@ -48,7 +48,7 @@ SSH into your droplet and run these blocks in order:
 
 #### 1. Back up the live SQLite database
 ```bash
-cd /root/LBCClassroomSigns
+cd /root/HallBeacon
 mkdir -p ./data/backups
 docker compose exec -T lbcsigns python -c "import sqlite3, datetime; ts=datetime.datetime.now().strftime('%Y%m%d-%H%M%S'); s=sqlite3.connect('/app/data/lbcsigns.db'); b=sqlite3.connect(f'/app/data/backups/predeploy-{ts}.db'); s.backup(b); b.close(); s.close(); print('Backup saved:', ts)"
 ```
@@ -105,14 +105,14 @@ Sign in at `https://lbcsigns.hipfog.com/` -> **Upload Excel / CSV** -> **Import 
 
 ### Roll back app code to the previous tag
 ```bash
-cd /root/LBCClassroomSigns
+cd /root/HallBeacon
 git checkout v1.0.0   # replace with the last known-good tag
 docker compose up -d --build
 ```
 
 ### Restore the pre-deploy SQLite database *(only if a schema/data issue occurred)*
 ```bash
-cd /root/LBCClassroomSigns
+cd /root/HallBeacon
 docker compose stop lbcsigns
 ls -la ./data/backups
 cp ./data/backups/predeploy-<TIMESTAMP>.db ./data/lbcsigns.db

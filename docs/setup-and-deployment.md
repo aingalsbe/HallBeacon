@@ -121,5 +121,5 @@ docker inspect --format='{{.State.Health.Status}}' lbcsigns
 ### Nightly SQLite Backup Cron (Droplet Host)
 Add a daily cron job (`crontab -e`) keeping 14 days of consistent SQLite online backups (safe while WAL is active):
 ```cron
-0 3 * * * docker exec lbcsigns python -c "import sqlite3, datetime; d=datetime.date.today().isoformat(); s=sqlite3.connect('/app/data/lbcsigns.db'); b=sqlite3.connect(f'/app/data/backups/lbcsigns-{d}.db'); s.backup(b); b.close(); s.close()" && find /path/to/LBCClassroomSigns/data/backups -name 'lbcsigns-*.db' -mtime +14 -delete
+0 3 * * * docker exec lbcsigns python -c "import sqlite3, datetime; d=datetime.date.today().isoformat(); s=sqlite3.connect('/app/data/lbcsigns.db'); b=sqlite3.connect(f'/app/data/backups/lbcsigns-{d}.db'); s.backup(b); b.close(); s.close()" && find /root/HallBeacon/data/backups -name 'lbcsigns-*.db' -mtime +14 -delete
 ```
