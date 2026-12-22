@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72" role="img" aria-label="HallBeacon">
+  <title>HallBeacon</title>
+  <g fill="none" stroke="none">
+    <!-- Left & right symmetrical beacon beams (Fog Teal #0D9488) -->
+    <polygon points="36,24 10,16 10,32" fill="#0D9488"/>
+    <polygon points="52,24 78,16 78,32" fill="#0D9488"/>
+    <!-- Lighthouse roof & lantern frame (Cloud White #F8FAFC) -->
+    <polygon points="44,8 34,17 54,17" fill="#F8FAFC"/>
+    <rect x="37" y="17" width="14" height="11" fill="#F8FAFC"/>
+    <rect x="40" y="19" width="8" height="7" fill="#0F172A"/>
+    <!-- Gallery deck -->
+    <rect x="34" y="28" width="20" height="3.5" rx="1" fill="#F8FAFC"/>
+    <!-- Tower body with open arched doorway -->
+    <path d="M36 31.5 H52 L57 62 H48.5 V52.5 A4.5 4.5 0 0 0 39.5 52.5 V62 H31 Z" fill="#F8FAFC"/>
+  </g>
+  <text x="94" y="47" fill="#F8FAFC" font-family="'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.6">HallBeacon</text>
+</svg>

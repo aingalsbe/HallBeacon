@@ -201,6 +201,12 @@ struct RoomSetupView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                Section {
+                    Link("Privacy Policy", destination: URL(string: "https://hallbeaconsigns.com/privacy")!)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("HallBeacon Setup")
             .task {
