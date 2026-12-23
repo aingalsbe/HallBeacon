@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -352,6 +352,74 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _apply_migration_v9(conn: sqlite3.Connection):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schedule_exceptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            exception_date TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            room_id TEXT,
+            kind TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_exceptions_org_date
+        ON schedule_exceptions(exception_date)
+        WHERE scope = 'org'
+        """
+    )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_exceptions_room_date
+        ON schedule_exceptions(exception_date, room_id)
+        WHERE scope = 'room'
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_schedule_exceptions_date ON schedule_exceptions(exception_date)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schedule_exception_slots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            exception_id INTEGER NOT NULL REFERENCES schedule_exceptions(id) ON DELETE CASCADE,
+            age_group_id TEXT NOT NULL REFERENCES age_groups(id) ON DELETE RESTRICT,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            title TEXT NOT NULL,
+            topic TEXT NOT NULL DEFAULT '',
+            leader TEXT NOT NULL DEFAULT '',
+            cancelled INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_schedule_exception_slots_exc ON schedule_exception_slots(exception_id, start_time)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS room_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope TEXT NOT NULL,
+            room_id TEXT,
+            message TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_room_notices_expires ON room_notices(expires_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_room_notices_room ON room_notices(scope, room_id)")
+
+
 def _apply_migration_v8(conn: sqlite3.Connection):
     conn.execute(
         """
@@ -592,6 +660,10 @@ def init_db(
                 version = 7
             if version < 8:
                 _apply_migration_v8(conn)
+                conn.execute("PRAGMA user_version = 8;")
+                version = 8
+            if version < 9:
+                _apply_migration_v9(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()
@@ -656,3 +728,15 @@ def init_db(
         backup_path = Path(legacy_json_path).with_name(f"{Path(legacy_json_path).name}.migrated.bak")
         if not backup_path.exists():
             shutil.copy2(legacy_json_path, backup_path)
+
+
+def migrate_tenant_databases(data_dir: Path, default_timezone: str = "America/Chicago") -> list[str]:
+    """Apply idempotent schema migrations to every existing per-tenant SQLite file."""
+    tenants_root = Path(data_dir) / "tenants"
+    if not tenants_root.is_dir():
+        return []
+    migrated = []
+    for db_path in sorted(tenants_root.glob("*.db")):
+        init_db(db_path=db_path, default_timezone=default_timezone, seed_sample=False)
+        migrated.append(str(db_path))
+    return migrated

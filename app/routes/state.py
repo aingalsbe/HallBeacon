@@ -3,6 +3,7 @@ from flask import Blueprint, current_app, jsonify, make_response, request
 from app.db import bump_state_version, get_db, get_state_version, utc_now_iso, write_transaction
 from app.routes.auth import require_admin
 from app.services.audit import log_audit
+from app.services.exceptions import prune_orphaned_room_records
 from app.services.schedule import (
     build_state_payload,
     normalize_date,
@@ -215,6 +216,7 @@ def replace_schedule():
                 ),
             )
 
+        prune_orphaned_room_records(db)
         state_version = bump_state_version(db)
         log_audit(
             db,

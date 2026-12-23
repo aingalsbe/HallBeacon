@@ -13,6 +13,8 @@ let ageGroupsMap = {};
 let roomsList = [];
 let roomsMap = {};
 let scheduleList = [];
+let scheduleExceptions = [];
+let roomNotices = [];
 let themesList = [];
 let fontPresets = [
   { id: 'clean', label: 'Clean Sans (Default)', stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
@@ -313,6 +315,8 @@ function applyStatePayload(data, fromCache = false) {
   roomsList = data.rooms || [];
   roomsMap = data.roomsMap || {};
   scheduleList = data.scheduleList || [];
+  scheduleExceptions = data.scheduleExceptions || [];
+  roomNotices = data.roomNotices || [];
   themesList = data.themes || [];
   if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
   if (Array.isArray(data.graphicSlots) && data.graphicSlots.length) graphicSlots = data.graphicSlots;
@@ -323,7 +327,10 @@ function applyStatePayload(data, fromCache = false) {
   }
   populateSelectors();
   renderScheduleTable();
-  if (currentTab === 'admin') renderAdminPanel();
+  if (currentTab === 'admin') {
+    renderAdminPanel();
+    if (activeAdminSubTab === 'dates') renderDatesAndNoticesPanel();
+  }
   renderDisplay();
   updateDisplayFooter();
 }
@@ -609,6 +616,82 @@ function isClassVisibleOnDate(item, dateStr = getChurchTodayStr()) {
   return true;
 }
 
+function weekdayForDateStr(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!m) return '';
+  const dt = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)));
+  return DAYS_OF_WEEK[dt.getUTCDay()] || '';
+}
+
+function resolveRoomException(roomId, dateStr) {
+  let roomMatch = null;
+  let orgMatch = null;
+  (scheduleExceptions || []).forEach(item => {
+    if (!item || item.date !== dateStr) return;
+    if (item.scope === 'room' && item.roomId === roomId) roomMatch = item;
+    else if (item.scope === 'org') orgMatch = item;
+  });
+  return roomMatch || orgMatch;
+}
+
+function exceptionAppliesToDisplay(exception, dateStr, displayedDay) {
+  if (!exception || exception.date !== dateStr) return false;
+  const exceptionDay = weekdayForDateStr(exception.date);
+  return !displayedDay || !exceptionDay || displayedDay === exceptionDay;
+}
+
+function overrideSlotsAsClasses(exception, roomId, dayName) {
+  return (exception && exception.slots ? exception.slots : []).map(slot => ({
+    id: `exc-${exception.id}-${slot.id}`,
+    room: roomId,
+    roomId,
+    ageGroupId: slot.ageGroupId,
+    day: dayName,
+    date: exception.date,
+    start: slot.start,
+    end: slot.end,
+    title: slot.title,
+    topic: slot.topic || '',
+    leader: slot.leader || '',
+    cancelled: Boolean(slot.cancelled),
+    archived: false,
+    isArchived: false
+  }));
+}
+
+function isNoticeCurrentlyActive(notice, nowMs = Date.now() + serverClockOffsetMs) {
+  if (!notice || !notice.expiresAt) return false;
+  const expiresMs = Date.parse(notice.expiresAt);
+  return !Number.isNaN(expiresMs) && nowMs < expiresMs;
+}
+
+function activeNoticesForRoom(roomId, nowMs = Date.now() + serverClockOffsetMs) {
+  return (roomNotices || [])
+    .filter(notice => isNoticeCurrentlyActive(notice, nowMs))
+    .filter(notice => notice.scope === 'org' || (notice.scope === 'room' && notice.roomId === roomId))
+    .sort((a, b) => {
+      if (a.scope !== b.scope) return a.scope === 'room' ? -1 : 1;
+      return (a.id || 0) - (b.id || 0);
+    });
+}
+
+function formatNoticeExpiry(expiresAt) {
+  const ms = Date.parse(expiresAt);
+  if (Number.isNaN(ms)) return expiresAt || '—';
+  const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
+  try {
+    return new Date(ms).toLocaleString(undefined, {
+      timeZone: tz,
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit'
+    });
+  } catch (err) {
+    return new Date(ms).toLocaleString();
+  }
+}
+
 function dateRangesOverlap(startA, endA, startB, endB) {
   if (startA && endB && startA > endB) return false;
   if (startB && endA && startB > endA) return false;
@@ -743,6 +826,8 @@ function populateSelectors() {
   const newRoomDefaultAge = document.getElementById('newRoomDefaultAge');
   const newClassAgeGroup = document.getElementById('newClassAgeGroup');
   const newClassRoom = document.getElementById('newClassRoom');
+  const exceptionRoom = document.getElementById('exceptionRoom');
+  const noticeRoom = document.getElementById('noticeRoom');
 
   const prevRoom = roomSelect.value || requestedUrlRoom;
   const prevAdminFilter = adminRoomFilter.value;
@@ -756,6 +841,10 @@ function populateSelectors() {
   if (newClassRoom) {
     newClassRoom.replaceChildren(el('option', { value: '', text: 'Unassigned (Assign Later)' }));
   }
+  const prevExceptionRoom = exceptionRoom ? exceptionRoom.value : '';
+  const prevNoticeRoom = noticeRoom ? noticeRoom.value : '';
+  if (exceptionRoom) exceptionRoom.replaceChildren();
+  if (noticeRoom) noticeRoom.replaceChildren();
 
   roomsList.forEach(room => {
     const shortName = room.name.replace(/^Room\s+\S+\s*—\s*/i, '');
@@ -763,7 +852,11 @@ function populateSelectors() {
     roomSelect.appendChild(el('option', { value: room.id, text: label }));
     adminRoomFilter.appendChild(el('option', { value: room.id, text: label }));
     if (newClassRoom) newClassRoom.appendChild(el('option', { value: room.id, text: label }));
+    if (exceptionRoom) exceptionRoom.appendChild(el('option', { value: room.id, text: label }));
+    if (noticeRoom) noticeRoom.appendChild(el('option', { value: room.id, text: label }));
   });
+  if (exceptionRoom && prevExceptionRoom && roomsMap[prevExceptionRoom]) exceptionRoom.value = prevExceptionRoom;
+  if (noticeRoom && prevNoticeRoom && roomsMap[prevNoticeRoom]) noticeRoom.value = prevNoticeRoom;
 
   if (adminAgeFilter) {
     adminAgeFilter.replaceChildren(el('option', { value: 'ALL', text: 'All Age Groups' }));
@@ -1069,9 +1162,17 @@ function renderDisplay() {
   const room = roomsMap[roomId];
   if (!room) return;
 
-  const dayClasses = scheduleList
-    .filter(item => item.room === roomId && item.day === day && isClassVisibleOnDate(item, activeDate))
-    .sort((a, b) => a.start.localeCompare(b.start));
+  const dateException = resolveRoomException(roomId, activeDate);
+  const exceptionActive = exceptionAppliesToDisplay(dateException, activeDate, day);
+  const isClosedException = Boolean(exceptionActive && dateException && dateException.kind === 'closed');
+  const isOverrideException = Boolean(exceptionActive && dateException && dateException.kind === 'override');
+
+  const dayClasses = (isClosedException
+    ? []
+    : (isOverrideException
+      ? overrideSlotsAsClasses(dateException, roomId, day)
+      : scheduleList.filter(item => item.room === roomId && item.day === day && isClassVisibleOnDate(item, activeDate)))
+  ).sort((a, b) => a.start.localeCompare(b.start));
 
   const matchingNow = dayClasses.filter(c => time >= c.start && time < c.end);
   const current = matchingNow.find(c => !c.cancelled) || matchingNow[0] || null;
@@ -1080,7 +1181,7 @@ function renderDisplay() {
   const isForcedUnoccupied = Boolean(room.forceUnoccupied);
   const nowMins = hhmmToMinutes(time);
   const minsUntilNext = next ? (hhmmToMinutes(next.start) - nowMins) : Infinity;
-  const showUpNextHero = !isForcedUnoccupied && !current && next && minsUntilNext > 0 && minsUntilNext <= 30;
+  const showUpNextHero = !isForcedUnoccupied && !isClosedException && !current && next && minsUntilNext > 0 && minsUntilNext <= 30;
   const afterNext = showUpNextHero
     ? (dayClasses.find(c => c.id !== next.id && c.start >= next.end && !c.cancelled) || null)
     : next;
@@ -1112,6 +1213,19 @@ function renderDisplay() {
   document.getElementById('displayTime').textContent = formatTime12h(time);
   document.getElementById('displayDay').textContent = day || '—';
 
+  const expiringBanner = document.getElementById('expiringNoticeBanner');
+  const expiringText = document.getElementById('expiringNoticeText');
+  const liveNotices = activeNoticesForRoom(roomId);
+  if (expiringBanner && expiringText) {
+    if (liveNotices.length) {
+      expiringText.textContent = liveNotices.map(n => n.message).join(' · ');
+      expiringBanner.classList.remove('hidden');
+    } else {
+      expiringText.textContent = '';
+      expiringBanner.classList.add('hidden');
+    }
+  }
+
   const noteBanner = document.getElementById('roomNoteBanner');
   if (room.note && room.note.trim()) {
     document.getElementById('roomNoteText').textContent = room.note.trim();
@@ -1136,13 +1250,36 @@ function renderDisplay() {
   const progressBar = document.getElementById('classProgressBar');
   const progressText = document.getElementById('classProgressText');
 
-  const showUnoccupiedState = isForcedUnoccupied || (!current && !showUpNextHero);
+  const showUnoccupiedState = isClosedException || isForcedUnoccupied || (!current && !showUpNextHero);
 
-  if (showUnoccupiedState) {
+  if (isClosedException) {
+    statusText.textContent = 'Closed';
+    statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-rose-400';
+    if (currentClassContent) currentClassContent.classList.add('hidden');
+    if (unoccupiedStateBox) unoccupiedStateBox.classList.remove('hidden');
+    if (cancelledPill) cancelledPill.classList.add('hidden');
+    if (upNextCountdown) upNextCountdown.classList.add('hidden');
+    if (progressWrap) progressWrap.classList.add('hidden');
+    if (unoccupiedTitle) {
+      unoccupiedTitle.className = useLightCard
+        ? 'text-3xl sm:text-5xl font-extrabold tracking-tight text-[#1C1F24]'
+        : 'text-3xl sm:text-5xl font-extrabold tracking-tight text-white';
+      unoccupiedTitle.style.color = activeRoomTheme ? (activeRoomTheme.cardText || '') : '';
+      unoccupiedTitle.textContent = 'Closed';
+    }
+    if (unoccupiedSubtitle) {
+      unoccupiedSubtitle.className = useLightCard
+        ? 'text-sm sm:text-base font-medium text-[#5B6270]'
+        : 'text-sm sm:text-base font-medium text-slate-400';
+      unoccupiedSubtitle.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
+      unoccupiedSubtitle.textContent = (dateException && dateException.label) ? dateException.label : 'No classes today';
+    }
+  } else if (showUnoccupiedState) {
     statusText.textContent = 'Unoccupied';
     statusIndicator.className = 'w-2.5 h-2.5 rounded-full bg-slate-300';
     if (currentClassContent) currentClassContent.classList.add('hidden');
     if (unoccupiedStateBox) unoccupiedStateBox.classList.remove('hidden');
+    if (unoccupiedTitle) unoccupiedTitle.textContent = 'Unoccupied';
 
     if (unoccupiedIconWrap) {
       unoccupiedIconWrap.className = useLightCard
@@ -1169,7 +1306,9 @@ function renderDisplay() {
         ? 'text-sm sm:text-base font-medium text-[#5B6270]'
         : 'text-sm sm:text-base font-medium text-slate-400';
       unoccupiedSubtitle.style.color = activeRoomTheme ? (activeRoomTheme.cardMutedText || '') : '';
-      unoccupiedSubtitle.textContent = 'No class in session right now';
+      unoccupiedSubtitle.textContent = isOverrideException && dateException.label
+        ? dateException.label
+        : 'No class in session right now';
     }
   } else if (current && current.cancelled) {
     if (currentClassContent) currentClassContent.classList.remove('hidden');
@@ -1243,7 +1382,9 @@ function renderDisplay() {
     document.getElementById('nextClass').textContent = afterNext.title;
     document.getElementById('nextWindow').textContent = `${formatTime12h(afterNext.start)} – ${formatTime12h(afterNext.end)}`;
   } else {
-    document.getElementById('nextClass').textContent = showUpNextHero ? 'Last class today' : 'No more classes today';
+    document.getElementById('nextClass').textContent = isClosedException
+      ? 'Closed today'
+      : (showUpNextHero ? 'Last class today' : 'No more classes today');
     document.getElementById('nextWindow').textContent = '';
   }
   updateDisplayFooter();
@@ -1421,6 +1562,7 @@ function switchAdminSubTab(subTab) {
   document.getElementById('adminSubRooms').classList.toggle('hidden', subTab !== 'rooms');
   document.getElementById('adminSubClasses').classList.toggle('hidden', subTab !== 'classes');
   document.getElementById('adminSubThemes').classList.toggle('hidden', subTab !== 'themes');
+  document.getElementById('adminSubDates').classList.toggle('hidden', subTab !== 'dates');
   document.getElementById('adminSubAgeGroups').classList.toggle('hidden', subTab !== 'agegroups');
   document.getElementById('adminSubSettings').classList.toggle('hidden', subTab !== 'settings');
 
@@ -1428,6 +1570,7 @@ function switchAdminSubTab(subTab) {
     rooms: 'subTabRooms',
     classes: 'subTabClasses',
     themes: 'subTabThemes',
+    dates: 'subTabDates',
     agegroups: 'subTabAgeGroups',
     settings: 'subTabSettings'
   };
@@ -1442,6 +1585,10 @@ function switchAdminSubTab(subTab) {
   if (subTab === 'agegroups') fetchAgeGroupsDetailed();
   if (subTab === 'classes') syncCreateClassDateDefaults(false);
   if (subTab === 'themes') fetchThemesDetailed();
+  if (subTab === 'dates') {
+    syncExceptionFormDefaults();
+    renderDatesAndNoticesPanel();
+  }
   if (subTab === 'settings') {
     renderSettingsControls();
     resetNoAutofillInputs(document.getElementById('createUserForm'));
@@ -5136,6 +5283,322 @@ document.getElementById('unarchiveThemeForm').addEventListener('submit', async (
   showAdminToast(`Restored theme "${data.theme.name}" (${startDate} – ${endDate}).`);
 });
 
+function syncExceptionFormDefaults() {
+  const dateEl = document.getElementById('exceptionDate');
+  if (dateEl && !dateEl.value) dateEl.value = getChurchTodayStr();
+  updateExceptionFormVisibility();
+  updateNoticeFormVisibility();
+}
+
+function updateExceptionFormVisibility() {
+  const scope = document.getElementById('exceptionScope');
+  const room = document.getElementById('exceptionRoom');
+  const kind = document.getElementById('exceptionKind');
+  const slotsWrap = document.getElementById('exceptionSlotsWrap');
+  if (!scope || !kind) return;
+  if (scope.value === 'org') {
+    kind.value = 'closed';
+    kind.disabled = true;
+    if (room) room.disabled = true;
+  } else {
+    kind.disabled = false;
+    if (room) room.disabled = false;
+  }
+  const showSlots = scope.value === 'room' && kind.value === 'override';
+  if (slotsWrap) slotsWrap.classList.toggle('hidden', !showSlots);
+  if (showSlots && document.getElementById('exceptionSlotsList') && !document.getElementById('exceptionSlotsList').children.length) {
+    addExceptionSlotRow();
+  }
+}
+
+function updateNoticeFormVisibility() {
+  const scope = document.getElementById('noticeScope');
+  const room = document.getElementById('noticeRoom');
+  const preset = document.getElementById('noticeExpiryPreset');
+  const custom = document.getElementById('noticeExpiresLocal');
+  if (room && scope) room.disabled = scope.value !== 'room';
+  if (custom && preset) custom.disabled = preset.value !== 'custom';
+}
+
+function addExceptionSlotRow(slot = {}) {
+  const list = document.getElementById('exceptionSlotsList');
+  if (!list) return;
+  const ageSelect = el('select', {
+    className: 'w-full bg-slate-900 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700',
+    'data-slot-age': '1'
+  });
+  const selectedRoomId = (document.getElementById('exceptionRoom') || {}).value;
+  const selectedRoom = selectedRoomId ? roomsMap[selectedRoomId] : null;
+  const fallbackAgeId = slot.ageGroupId
+    || (selectedRoom && (selectedRoom.overrideAgeGroupId || selectedRoom.defaultAgeGroupId))
+    || ((ageGroups.find(ag => ag.isDefault) || ageGroups[0] || {}).id)
+    || '';
+  ageGroups.forEach(ag => ageSelect.appendChild(el('option', {
+    value: ag.id,
+    text: ag.label,
+    selected: fallbackAgeId === ag.id
+  })));
+  const row = el('div', { className: 'grid grid-cols-1 sm:grid-cols-6 gap-2 items-end rounded-xl bg-slate-900/70 border border-slate-700 p-3' }, [
+    el('label', { className: 'block text-xs text-slate-400 sm:col-span-2' }, [
+      el('span', { className: 'block mb-1 text-slate-300', text: 'Title' }),
+      el('input', { type: 'text', value: slot.title || '', 'data-slot-title': '1', className: 'w-full bg-slate-900 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700' })
+    ]),
+    el('label', { className: 'block text-xs text-slate-400' }, [
+      el('span', { className: 'block mb-1 text-slate-300', text: 'Start' }),
+      el('input', { type: 'time', value: slot.start || '09:30', 'data-slot-start': '1', className: 'w-full bg-slate-900 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700' })
+    ]),
+    el('label', { className: 'block text-xs text-slate-400' }, [
+      el('span', { className: 'block mb-1 text-slate-300', text: 'End' }),
+      el('input', { type: 'time', value: slot.end || '10:45', 'data-slot-end': '1', className: 'w-full bg-slate-900 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700' })
+    ]),
+    el('label', { className: 'block text-xs text-slate-400' }, [
+      el('span', { className: 'block mb-1 text-slate-300', text: 'Age Group' }),
+      ageSelect
+    ]),
+    el('button', { type: 'button', className: 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-300 border border-slate-700', text: 'Remove' })
+  ]);
+  row.querySelector('button').addEventListener('click', () => row.remove());
+  list.appendChild(row);
+}
+
+function collectExceptionSlots() {
+  const rows = [...document.querySelectorAll('#exceptionSlotsList > div')];
+  return rows.map(row => ({
+    title: (row.querySelector('[data-slot-title]') || {}).value || '',
+    start: (row.querySelector('[data-slot-start]') || {}).value || '',
+    end: (row.querySelector('[data-slot-end]') || {}).value || '',
+    ageGroupId: (row.querySelector('[data-slot-age]') || {}).value || ''
+  }));
+}
+
+function resetExceptionForm() {
+  document.getElementById('editExceptionId').value = '';
+  document.getElementById('exceptionDate').value = getChurchTodayStr();
+  document.getElementById('exceptionScope').value = 'org';
+  document.getElementById('exceptionKind').value = 'closed';
+  document.getElementById('exceptionLabel').value = '';
+  document.getElementById('exceptionSlotsList').replaceChildren();
+  document.getElementById('saveExceptionBtn').textContent = '+ Add Exception';
+  document.getElementById('cancelExceptionEditBtn').classList.add('hidden');
+  updateExceptionFormVisibility();
+}
+
+function resetNoticeForm() {
+  document.getElementById('editNoticeId').value = '';
+  document.getElementById('noticeMessage').value = '';
+  document.getElementById('noticeScope').value = 'org';
+  document.getElementById('noticeExpiryPreset').value = 'end_of_today';
+  document.getElementById('noticeExpiresLocal').value = '';
+  document.getElementById('saveNoticeBtn').textContent = '+ Post Notice';
+  document.getElementById('cancelNoticeEditBtn').classList.add('hidden');
+  updateNoticeFormVisibility();
+}
+
+function renderDatesAndNoticesPanel() {
+  const today = getChurchTodayStr();
+  const exceptionsWrap = document.getElementById('adminExceptionsList');
+  const activeWrap = document.getElementById('adminActiveNoticesList');
+  const expiredWrap = document.getElementById('adminExpiredNoticesList');
+  if (!exceptionsWrap || !activeWrap || !expiredWrap) return;
+
+  const exceptions = [...(scheduleExceptions || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.id - b.id));
+  document.getElementById('exceptionsCountBadge').textContent = String(exceptions.length);
+  exceptionsWrap.replaceChildren();
+  if (!exceptions.length) {
+    exceptionsWrap.appendChild(el('p', { className: 'px-6 py-4 text-sm text-slate-400', text: 'No date-specific exceptions yet.' }));
+  }
+  exceptions.forEach(item => {
+    const past = item.date < today;
+    const scopeLabel = item.scope === 'org' ? 'All rooms' : ((roomsMap[item.roomId] && roomsMap[item.roomId].name) || item.roomId);
+    const kindLabel = item.kind === 'override' ? 'Special schedule' : 'Closed / Cancelled';
+    const slotText = item.kind === 'override'
+      ? (item.slots || []).map(s => `${s.title} ${formatTime12h(s.start)}–${formatTime12h(s.end)}`).join(' · ')
+      : '';
+    const row = el('div', { className: `px-6 py-4 flex flex-wrap items-start justify-between gap-3 ${past ? 'opacity-60' : ''}` }, [
+      el('div', { className: 'space-y-1 min-w-0' }, [
+        el('div', { className: 'flex flex-wrap items-center gap-2' }, [
+          el('span', { className: 'text-sm font-semibold text-white', text: formatDateShort(item.date) }),
+          el('span', { className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700', text: past ? 'Past' : (item.date === today ? 'Today' : 'Upcoming') }),
+          el('span', { className: 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/15 text-indigo-300 border border-indigo-500/30', text: kindLabel })
+        ]),
+        el('p', { className: 'text-sm text-slate-300', text: `${scopeLabel}${item.label ? ` — ${item.label}` : ''}` }),
+        slotText ? el('p', { className: 'text-xs text-slate-400', text: slotText }) : null
+      ]),
+      el('div', { className: 'flex items-center gap-2' }, [
+        el('button', { type: 'button', className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700', text: 'Edit' }),
+        el('button', { type: 'button', className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-300 border border-slate-700', text: 'Delete' })
+      ])
+    ]);
+    const [editBtn, deleteBtn] = row.querySelectorAll('button');
+    editBtn.addEventListener('click', () => beginEditException(item));
+    deleteBtn.addEventListener('click', () => deleteException(item.id));
+    exceptionsWrap.appendChild(row);
+  });
+
+  const notices = [...(roomNotices || [])];
+  const active = notices.filter(n => isNoticeCurrentlyActive(n));
+  const expired = notices.filter(n => !isNoticeCurrentlyActive(n));
+  document.getElementById('activeNoticesCountBadge').textContent = String(active.length);
+  renderNoticeRows(activeWrap, active, 'No active notices.');
+  renderNoticeRows(expiredWrap, expired, 'No expired notices.');
+}
+
+function renderNoticeRows(wrap, notices, emptyText) {
+  wrap.replaceChildren();
+  if (!notices.length) {
+    wrap.appendChild(el('p', { className: 'px-6 py-4 text-sm text-slate-400', text: emptyText }));
+    return;
+  }
+  notices.forEach(item => {
+    const scopeLabel = item.scope === 'org' ? 'All rooms' : ((roomsMap[item.roomId] && roomsMap[item.roomId].name) || item.roomId);
+    const row = el('div', { className: 'px-6 py-4 flex flex-wrap items-start justify-between gap-3' }, [
+      el('div', { className: 'space-y-1 min-w-0' }, [
+        el('p', { className: 'text-sm font-semibold text-white', text: item.message }),
+        el('p', { className: 'text-xs text-slate-400', text: `${scopeLabel} · expires ${formatNoticeExpiry(item.expiresAt)}` })
+      ]),
+      el('div', { className: 'flex items-center gap-2' }, [
+        el('button', { type: 'button', className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700', text: 'Edit' }),
+        el('button', { type: 'button', className: 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-600/30 text-slate-300 border border-slate-700', text: 'Delete' })
+      ])
+    ]);
+    const [editBtn, deleteBtn] = row.querySelectorAll('button');
+    editBtn.addEventListener('click', () => beginEditNotice(item));
+    deleteBtn.addEventListener('click', () => deleteNotice(item.id));
+    wrap.appendChild(row);
+  });
+}
+
+function beginEditException(item) {
+  document.getElementById('editExceptionId').value = String(item.id);
+  document.getElementById('exceptionDate').value = item.date;
+  document.getElementById('exceptionScope').value = item.scope;
+  document.getElementById('exceptionKind').value = item.kind;
+  document.getElementById('exceptionLabel').value = item.label || '';
+  if (item.roomId && document.getElementById('exceptionRoom')) document.getElementById('exceptionRoom').value = item.roomId;
+  document.getElementById('exceptionSlotsList').replaceChildren();
+  (item.slots || []).forEach(slot => addExceptionSlotRow(slot));
+  document.getElementById('saveExceptionBtn').textContent = 'Save Exception';
+  document.getElementById('cancelExceptionEditBtn').classList.remove('hidden');
+  updateExceptionFormVisibility();
+}
+
+function beginEditNotice(item) {
+  document.getElementById('editNoticeId').value = String(item.id);
+  document.getElementById('noticeMessage').value = item.message || '';
+  document.getElementById('noticeScope').value = item.scope;
+  if (item.roomId && document.getElementById('noticeRoom')) document.getElementById('noticeRoom').value = item.roomId;
+  document.getElementById('noticeExpiryPreset').value = 'custom';
+  const local = expiresAtToLocalInput(item.expiresAt);
+  document.getElementById('noticeExpiresLocal').value = local;
+  document.getElementById('saveNoticeBtn').textContent = 'Save Notice';
+  document.getElementById('cancelNoticeEditBtn').classList.remove('hidden');
+  updateNoticeFormVisibility();
+}
+
+function expiresAtToLocalInput(expiresAt) {
+  const ms = Date.parse(expiresAt);
+  if (Number.isNaN(ms)) return '';
+  const tz = (appSettings && appSettings.timezone) || 'America/Chicago';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(ms));
+    const get = type => (parts.find(p => p.type === type) || {}).value || '';
+    return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+  } catch (err) {
+    return '';
+  }
+}
+
+async function deleteException(exceptionId) {
+  if (!window.confirm('Delete this date-specific exception? Weekly classes will show again on that date.')) return;
+  const res = await apiFetch(`/api/schedule-exceptions/${exceptionId}`, { method: 'DELETE' });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showAdminToast(data.error || 'Could not delete exception.', { isError: true }); return; }
+  lastStateEtag = null;
+  await fetchServerState(true);
+  showAdminToast('Deleted schedule exception.');
+}
+
+async function deleteNotice(noticeId) {
+  if (!window.confirm('Delete this door notice?')) return;
+  const res = await apiFetch(`/api/room-notices/${noticeId}`, { method: 'DELETE' });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showAdminToast(data.error || 'Could not delete notice.', { isError: true }); return; }
+  lastStateEtag = null;
+  await fetchServerState(true);
+  showAdminToast('Deleted door notice.');
+}
+
+document.getElementById('exceptionScope').addEventListener('change', updateExceptionFormVisibility);
+document.getElementById('exceptionKind').addEventListener('change', updateExceptionFormVisibility);
+document.getElementById('noticeScope').addEventListener('change', updateNoticeFormVisibility);
+document.getElementById('noticeExpiryPreset').addEventListener('change', updateNoticeFormVisibility);
+document.getElementById('addExceptionSlotBtn').addEventListener('click', () => addExceptionSlotRow());
+document.getElementById('cancelExceptionEditBtn').addEventListener('click', resetExceptionForm);
+document.getElementById('cancelNoticeEditBtn').addEventListener('click', resetNoticeForm);
+
+document.getElementById('createExceptionForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('editExceptionId').value;
+  const scope = document.getElementById('exceptionScope').value;
+  const kind = scope === 'org' ? 'closed' : document.getElementById('exceptionKind').value;
+  const payload = {
+    date: document.getElementById('exceptionDate').value,
+    scope,
+    kind,
+    label: document.getElementById('exceptionLabel').value.trim()
+  };
+  if (scope === 'room') payload.roomId = document.getElementById('exceptionRoom').value;
+  if (kind === 'override') payload.slots = collectExceptionSlots();
+  const res = await apiFetch(editId ? `/api/schedule-exceptions/${editId}` : '/api/schedule-exceptions', {
+    method: editId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showAdminToast(data.error || 'Could not save exception.', { isError: true }); return; }
+  resetExceptionForm();
+  lastStateEtag = null;
+  await fetchServerState(true);
+  showAdminToast(editId ? 'Updated schedule exception.' : 'Saved schedule exception.');
+});
+
+document.getElementById('createNoticeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const editId = document.getElementById('editNoticeId').value;
+  const scope = document.getElementById('noticeScope').value;
+  const preset = document.getElementById('noticeExpiryPreset').value;
+  const payload = {
+    scope,
+    message: document.getElementById('noticeMessage').value.trim()
+  };
+  if (scope === 'room') payload.roomId = document.getElementById('noticeRoom').value;
+  if (preset === 'custom') payload.expiresLocal = document.getElementById('noticeExpiresLocal').value;
+  else payload.expiresPreset = preset;
+  const res = await apiFetch(editId ? `/api/room-notices/${editId}` : '/api/room-notices', {
+    method: editId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (res.status === 401) { handleAuthExpired(); return; }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showAdminToast(data.error || 'Could not save notice.', { isError: true }); return; }
+  resetNoticeForm();
+  lastStateEtag = null;
+  await fetchServerState(true);
+  showAdminToast(editId ? 'Updated door notice.' : 'Posted door notice.');
+});
+
 (async function init() {
   applyNeutralBranding();
   setupNoAutofillGuards();
@@ -5152,8 +5615,9 @@ document.getElementById('unarchiveThemeForm').addEventListener('submit', async (
   }
   // Tick live clock, countdowns & overnight blackout check every 5 seconds without hitting the network
   setInterval(() => {
-    if (currentTab === 'display' && (useLiveClock || isKioskMode)) renderDisplay();
+    if (currentTab === 'display') renderDisplay();
     if (currentTab === 'admin' && activeAdminSubTab === 'settings') updateOvernightLiveStatusUI();
+    if (currentTab === 'admin' && activeAdminSubTab === 'dates') renderDatesAndNoticesPanel();
   }, 5000);
   // Poll server every 15 seconds using ETag (304 Not Modified when unchanged)
   setInterval(() => {

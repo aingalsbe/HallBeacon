@@ -103,9 +103,16 @@ body.bg-slate-950 {
 
 #ageBanner,
 #roomNoteBanner,
+#expiringNoticeBanner,
 #upNextCard,
 #displayFooter {
   flex-shrink: 0;
+}
+
+#expiringNoticeBanner {
+  background: #f59e0b;
+  color: #0f172a;
+  border-bottom: 1px solid rgba(120, 53, 15, 0.35);
 }
 
 #displayBody {
@@ -212,7 +219,8 @@ body.kiosk-mode #displayDay {
   margin-top: clamp(0.15rem, 0.5vmin, 0.4rem);
 }
 
-body.kiosk-mode #roomNoteBanner {
+body.kiosk-mode #roomNoteBanner,
+body.kiosk-mode #expiringNoticeBanner {
   flex-shrink: 0;
   padding-top: clamp(0.75rem, 1.8vmin, 1.4rem);
   padding-bottom: clamp(0.75rem, 1.8vmin, 1.4rem);
@@ -220,6 +228,14 @@ body.kiosk-mode #roomNoteBanner {
   padding-right: max(clamp(1.5rem, 4.5vw, 5rem), env(safe-area-inset-right, 0px));
   font-size: clamp(1rem, 2.5vmin, 2rem);
   gap: clamp(0.5rem, 1.3vmin, 1rem);
+}
+
+body.kiosk-mode #expiringNoticeText,
+body.kiosk-mode #roomNoteText {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 body.kiosk-mode #displayBody {

@@ -105,6 +105,11 @@
         </div>
       </div>
 
+      <div id="expiringNoticeBanner" class="hidden px-6 sm:px-10 py-3 text-sm sm:text-base font-bold flex items-center gap-2">
+        <span aria-hidden="true">!</span>
+        <span id="expiringNoticeText"></span>
+      </div>
+
       <div id="roomNoteBanner" class="hidden px-6 sm:px-10 py-3 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-sm sm:text-base font-medium flex items-center gap-2">
         <span>📢</span>
         <span id="roomNoteText"></span>
@@ -409,7 +414,7 @@
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 class="text-xl sm:text-2xl font-bold text-white">Admin Control Panel</h2>
-            <p class="text-sm text-slate-400 mt-1">Manage Age Groups &amp; Colors, Rooms, Classes, Display Theme, Staff Accounts, and Activity.</p>
+            <p class="text-sm text-slate-400 mt-1">Manage Age Groups &amp; Colors, Rooms, Classes, Special Dates, Notices, Display Theme, Staff Accounts, and Activity.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2.5">
             <span id="adminSaveStatus" class="hidden inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border"></span>
@@ -422,6 +427,7 @@
           <button id="subTabRooms" type="button" data-admin-subtab="rooms" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-indigo-600 text-white transition">Rooms</button>
           <button id="subTabClasses" type="button" data-admin-subtab="classes" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Classes</button>
           <button id="subTabThemes" type="button" data-admin-subtab="themes" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Room Themes</button>
+          <button id="subTabDates" type="button" data-admin-subtab="dates" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Special Dates &amp; Notices</button>
           <button id="subTabAgeGroups" type="button" data-admin-subtab="agegroups" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Age Groups &amp; Colors</button>
           <button id="subTabSettings" type="button" data-admin-subtab="settings" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition">Settings, Staff &amp; Activity</button>
         </div>
@@ -1057,6 +1063,133 @@
               <tbody id="adminAgeGroupsBody" class="divide-y divide-slate-800 text-slate-300"></tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <!-- SUB-TAB: SPECIAL DATES & NOTICES -->
+      <div id="adminSubDates" class="hidden space-y-6">
+        <div class="rounded-2xl bg-indigo-950/25 border border-indigo-500/35 border-l-4 border-l-indigo-500 p-5 space-y-4 shadow-lg">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/35">One day only</span>
+              <h3 class="text-base font-bold text-white">Date-Specific Schedule Exception</h3>
+            </div>
+            <p class="text-xs text-slate-400">Close the campus or a room for one local calendar date, or replace that room’s weekly classes with a special schedule. The recurring weekly rows stay unchanged and return the next day.</p>
+          </div>
+          <form id="createExceptionForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <input type="hidden" id="editExceptionId" value="" />
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Date *</span>
+              <input id="exceptionDate" type="date" required class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Applies To *</span>
+              <select id="exceptionScope" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="org">All rooms (organization)</option>
+                <option value="room">One room</option>
+              </select>
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Room</span>
+              <select id="exceptionRoom" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-40"></select>
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Type *</span>
+              <select id="exceptionKind" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <option value="closed">Closed / Cancelled</option>
+                <option value="override">Special schedule</option>
+              </select>
+            </label>
+            <label class="block text-xs text-slate-400 sm:col-span-2 lg:col-span-3">
+              <span class="block mb-1 text-slate-300">Short label (optional)</span>
+              <input id="exceptionLabel" type="text" maxlength="80" placeholder="e.g. Closed for New Year's Day" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </label>
+            <div class="flex flex-wrap gap-2">
+              <button id="saveExceptionBtn" type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">+ Add Exception</button>
+              <button id="cancelExceptionEditBtn" type="button" class="hidden px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Cancel Edit</button>
+            </div>
+          </form>
+          <div id="exceptionSlotsWrap" class="hidden space-y-3 border-t border-indigo-500/20 pt-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-xs text-slate-400">Special schedule slots replace that room’s weekly classes on this date only.</p>
+              <button id="addExceptionSlotBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">+ Add Slot</button>
+            </div>
+            <div id="exceptionSlotsList" class="space-y-2"></div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white">Upcoming &amp; Active Exceptions</h3>
+              <p class="text-xs text-slate-400 mt-1">Room-specific exceptions win over an organization-wide closure for that room. Past dates stay listed until you delete them.</p>
+            </div>
+            <span id="exceptionsCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">0</span>
+          </div>
+          <div id="adminExceptionsList" class="divide-y divide-slate-800"></div>
+        </div>
+
+        <div class="rounded-2xl bg-amber-950/20 border border-amber-500/35 border-l-4 border-l-amber-400 p-5 space-y-4 shadow-lg">
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-200 border border-amber-500/35">Auto-expires</span>
+              <h3 class="text-base font-bold text-white">Temporary Door Notice</h3>
+            </div>
+            <p class="text-xs text-slate-400">Show a high-contrast banner on door signs until the expiration time in the organization timezone. Expired notices hide automatically.</p>
+          </div>
+          <form id="createNoticeForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <input type="hidden" id="editNoticeId" value="" />
+            <label class="block text-xs text-slate-400 sm:col-span-2">
+              <span class="block mb-1 text-slate-300">Notice *</span>
+              <input id="noticeMessage" type="text" maxlength="140" required placeholder="e.g. Check-in at East Entrance" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Applies To *</span>
+              <select id="noticeScope" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                <option value="org">All rooms (organization)</option>
+                <option value="room">One room</option>
+              </select>
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Room</span>
+              <select id="noticeRoom" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-40"></select>
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Expires *</span>
+              <select id="noticeExpiryPreset" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                <option value="end_of_today">End of today</option>
+                <option value="end_of_tomorrow">End of tomorrow</option>
+                <option value="custom">Custom date &amp; time</option>
+              </select>
+            </label>
+            <label class="block text-xs text-slate-400">
+              <span class="block mb-1 text-slate-300">Custom local time</span>
+              <input id="noticeExpiresLocal" type="datetime-local" class="w-full bg-slate-900/80 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+            </label>
+            <div class="flex flex-wrap gap-2 sm:col-span-2">
+              <button id="saveNoticeBtn" type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition">+ Post Notice</button>
+              <button id="cancelNoticeEditBtn" type="button" class="hidden px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Cancel Edit</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white">Active Notices</h3>
+              <p class="text-xs text-slate-400 mt-1">These banners are live on matching door signs until they expire.</p>
+            </div>
+            <span id="activeNoticesCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-200 border border-amber-500/30">0</span>
+          </div>
+          <div id="adminActiveNoticesList" class="divide-y divide-slate-800"></div>
+        </div>
+
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="px-6 py-4 border-b border-slate-800">
+            <h3 class="text-base font-bold text-white">Expired Notices</h3>
+            <p class="text-xs text-slate-400 mt-1">Expired notices no longer appear on iPads. Delete them here when you no longer need the history.</p>
+          </div>
+          <div id="adminExpiredNoticesList" class="divide-y divide-slate-800"></div>
         </div>
       </div>
 

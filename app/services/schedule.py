@@ -107,17 +107,30 @@ def normalize_date(raw_date) -> str | None:
     return None
 
 
-def get_church_today(conn: sqlite3.Connection | None = None, default_tz: str = "America/Chicago") -> str:
+def get_church_timezone_name(conn: sqlite3.Connection | None = None, default_tz: str = "America/Chicago") -> str:
     tz_name = default_tz
     if conn is not None:
         row = conn.execute("SELECT value FROM app_settings WHERE key = 'timezone'").fetchone()
         if row and row["value"]:
             tz_name = row["value"]
     try:
-        tz = ZoneInfo(tz_name)
+        ZoneInfo(tz_name)
+        return tz_name
     except (ZoneInfoNotFoundError, ValueError):
-        tz = ZoneInfo("America/Chicago")
-    return datetime.now(tz).strftime("%Y-%m-%d")
+        return "America/Chicago"
+
+
+def get_church_today(
+    conn: sqlite3.Connection | None = None,
+    default_tz: str = "America/Chicago",
+    now: datetime | None = None,
+) -> str:
+    tz_name = get_church_timezone_name(conn, default_tz=default_tz)
+    tz = ZoneInfo(tz_name)
+    current = now if now is not None else datetime.now(tz)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current.astimezone(tz).strftime("%Y-%m-%d")
 
 
 def add_months(base_date: date, months: int) -> date:
@@ -515,14 +528,22 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
     state_version = get_state_version(conn)
     settings = get_settings_dict(conn, default_tz=default_tz)
 
+    from app.services.exceptions import list_room_notices, list_schedule_exceptions
     from app.services.themes import FONT_PRESETS, GRAPHIC_SLOTS, list_themes_with_rooms
 
     themes = list_themes_with_rooms(conn, today_str=today_str, status="all")
+    now_utc = datetime.now(timezone.utc)
+    try:
+        schedule_exceptions = list_schedule_exceptions(conn)
+        room_notices = list_room_notices(conn, now_utc=now_utc)
+    except sqlite3.OperationalError:
+        schedule_exceptions = []
+        room_notices = []
 
     return {
         "stateVersion": state_version,
         "buildId": build_id,
-        "serverNow": datetime.now(timezone.utc).isoformat(),
+        "serverNow": now_utc.isoformat(),
         "churchToday": today_str,
         "settings": settings,
         "ageGroups": age_groups,
@@ -530,6 +551,8 @@ def build_state_payload(conn: sqlite3.Connection, build_id: str, default_tz: str
         "rooms": rooms,
         "roomsMap": rooms_map,
         "scheduleList": classes,
+        "scheduleExceptions": schedule_exceptions,
+        "roomNotices": room_notices,
         "themes": themes,
         "fontPresets": FONT_PRESETS,
         "graphicSlots": GRAPHIC_SLOTS,
