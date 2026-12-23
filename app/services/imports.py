@@ -5,6 +5,7 @@ import sqlite3
 
 from app.db import bump_state_version, utc_now_iso, write_transaction
 from app.services.audit import log_audit
+from app.services.exceptions import prune_orphaned_room_records
 
 
 STAGED_TTL_MINUTES = 30
@@ -277,6 +278,11 @@ def commit_staged_import(
                     ),
                 )
 
+        # Replace deletes every room, then recreates the imported set. Prune after
+        # rooms are rewritten so closures/notices for omitted rooms cannot linger
+        # and reappear if that room ID is created again.
+        prune_orphaned_room_records(conn)
+
         conn.execute("DELETE FROM staged_imports WHERE token = ?", (token,))
         state_version = bump_state_version(conn)
         log_audit(
@@ -435,6 +441,7 @@ def rollback_to_snapshot(
                 ),
             )
 
+        prune_orphaned_room_records(conn)
         state_version = bump_state_version(conn)
         log_audit(
             conn,

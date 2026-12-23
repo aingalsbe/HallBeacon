@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from zoneinfo import ZoneInfo
 
 from app import create_app
@@ -280,7 +281,7 @@ def test_expired_notices_are_inactive_and_hidden_from_room_resolution(tmp_path):
     expired = client.post(
         "/api/room-notices",
         headers=headers,
-        json={"scope": "org", "message": "Old notice", "expiresAt": past},
+        json={"scope": "org", "message": "Old notice", "expiresAt": future},
     )
     active = client.post(
         "/api/room-notices",
@@ -289,7 +290,13 @@ def test_expired_notices_are_inactive_and_hidden_from_room_resolution(tmp_path):
     )
     assert expired.status_code == 201
     assert active.status_code == 201
-    assert expired.get_json()["notice"]["isExpired"] is True
+    expired_id = expired.get_json()["notice"]["id"]
+    conn = connect(app.config["DB_PATH"])
+    try:
+        conn.execute("UPDATE room_notices SET expires_at = ? WHERE id = ?", (past, expired_id))
+        conn.commit()
+    finally:
+        conn.close()
     assert active.get_json()["notice"]["isActive"] is True
 
     state = client.get("/api/state").get_json()
@@ -429,3 +436,183 @@ def test_room_delete_removes_scoped_exceptions_and_notices(tmp_path):
     state = client.get("/api/state").get_json()
     assert all(item.get("roomId") != "TMP1" for item in state["scheduleExceptions"])
     assert all(item.get("roomId") != "TMP1" for item in state["roomNotices"])
+
+
+def _csv_bytes(rows: str) -> bytes:
+    return rows.encode("utf-8")
+
+
+def _commit_replace_csv(client, headers, csv_text: str):
+    preview = client.post(
+        "/api/import/preview",
+        data={"file": (BytesIO(_csv_bytes(csv_text)), "schedule.csv")},
+        content_type="multipart/form-data",
+        headers=headers,
+    )
+    assert preview.status_code == 200, preview.get_data(as_text=True)
+    token = preview.get_json()["previewToken"]
+    commit = client.post(
+        "/api/import/commit",
+        json={"previewToken": token, "mode": "replace"},
+        headers=headers,
+    )
+    assert commit.status_code == 200, commit.get_data(as_text=True)
+    return commit.get_json()
+
+
+def test_delete_age_group_used_only_by_special_schedule_slot(tmp_path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    headers = _login(client)
+    today = client.get("/api/state").get_json()["churchToday"]
+
+    created_ag = client.post(
+        "/api/age-groups",
+        headers=headers,
+        json={"id": "specials", "label": "Specials", "bannerBg": "#7e22ce"},
+    )
+    assert created_ag.status_code == 201, created_ag.get_data(as_text=True)
+
+    override = client.post(
+        "/api/schedule-exceptions",
+        headers=headers,
+        json={
+            "date": today,
+            "scope": "room",
+            "roomId": "101",
+            "kind": "override",
+            "slots": [{"title": "Lock-in", "start": "18:00", "end": "20:00", "ageGroupId": "specials"}],
+        },
+    )
+    assert override.status_code == 201, override.get_data(as_text=True)
+
+    blocked = client.delete("/api/age-groups/specials", headers=headers)
+    assert blocked.status_code == 409, blocked.get_data(as_text=True)
+    blocked_body = blocked.get_json()
+    assert blocked_body["code"] == "REASSIGN_REQUIRED"
+    assert blocked_body["slotCount"] == 1
+
+    ok = client.delete("/api/age-groups/specials", json={"reassignTo": "adults"}, headers=headers)
+    assert ok.status_code == 200, ok.get_data(as_text=True)
+    state = client.get("/api/state").get_json()
+    assert "specials" not in state["ageGroupsMap"]
+    slots = state["scheduleExceptions"][0]["slots"]
+    assert slots[0]["ageGroupId"] == "adults"
+
+
+def test_replace_import_and_rollback_prune_orphaned_room_records(tmp_path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    headers = _login(client)
+    today = client.get("/api/state").get_json()["churchToday"]
+
+    keep_csv = (
+        "Room,RoomName,AgeGroup,Day,StartTime,EndTime,ClassTitle\n"
+        "101,Room 101,Adults,Sunday,09:00,10:00,Keep Class\n"
+    )
+    first = _commit_replace_csv(client, headers, keep_csv)
+    snapshot_id = first["snapshotId"]
+
+    created_room = client.post(
+        "/api/rooms",
+        headers=headers,
+        json={"id": "TMP1", "name": "Temp Room", "defaultAgeGroupId": "adults"},
+    )
+    assert created_room.status_code == 201
+    assert client.post(
+        "/api/schedule-exceptions",
+        headers=headers,
+        json={"date": today, "scope": "room", "roomId": "TMP1", "kind": "closed", "label": "Paint day"},
+    ).status_code == 201
+    assert client.post(
+        "/api/room-notices",
+        headers=headers,
+        json={"scope": "room", "roomId": "TMP1", "message": "Use side door", "expiresPreset": "end_of_today"},
+    ).status_code == 201
+
+    _commit_replace_csv(client, headers, keep_csv)
+    state_after_import = client.get("/api/state").get_json()
+    assert "TMP1" not in state_after_import["roomsMap"]
+    assert all(item.get("roomId") != "TMP1" for item in state_after_import["scheduleExceptions"])
+    assert all(item.get("roomId") != "TMP1" for item in state_after_import["roomNotices"])
+
+    recreate = client.post(
+        "/api/rooms",
+        headers=headers,
+        json={"id": "TMP1", "name": "Temp Room", "defaultAgeGroupId": "adults"},
+    )
+    assert recreate.status_code == 201
+    state_recreated = client.get("/api/state").get_json()
+    assert all(item.get("roomId") != "TMP1" for item in state_recreated["scheduleExceptions"])
+    assert all(item.get("roomId") != "TMP1" for item in state_recreated["roomNotices"])
+
+    assert client.post(
+        "/api/schedule-exceptions",
+        headers=headers,
+        json={"date": today, "scope": "room", "roomId": "TMP1", "kind": "closed", "label": "Paint day"},
+    ).status_code == 201
+    assert client.post(
+        "/api/room-notices",
+        headers=headers,
+        json={"scope": "room", "roomId": "TMP1", "message": "Use side door", "expiresPreset": "end_of_today"},
+    ).status_code == 201
+
+    rollback = client.post(f"/api/import/rollback/{snapshot_id}", headers=headers)
+    assert rollback.status_code == 200, rollback.get_data(as_text=True)
+    state_after_rollback = client.get("/api/state").get_json()
+    assert "TMP1" not in state_after_rollback["roomsMap"]
+    assert all(item.get("roomId") != "TMP1" for item in state_after_rollback["scheduleExceptions"])
+    assert all(item.get("roomId") != "TMP1" for item in state_after_rollback["roomNotices"])
+
+    recreate_again = client.post(
+        "/api/rooms",
+        headers=headers,
+        json={"id": "TMP1", "name": "Temp Room", "defaultAgeGroupId": "adults"},
+    )
+    assert recreate_again.status_code == 201
+    state_final = client.get("/api/state").get_json()
+    assert all(item.get("roomId") != "TMP1" for item in state_final["scheduleExceptions"])
+    assert all(item.get("roomId") != "TMP1" for item in state_final["roomNotices"])
+
+
+def test_notice_expiry_and_length_validation(tmp_path):
+    app = _make_app(tmp_path)
+    client = app.test_client()
+    headers = _login(client)
+    today = client.get("/api/state").get_json()["churchToday"]
+
+    end_today = client.post(
+        "/api/room-notices",
+        headers=headers,
+        json={"scope": "org", "message": "Coffee in the lobby", "expiresPreset": "end_of_today"},
+    )
+    assert end_today.status_code == 201, end_today.get_data(as_text=True)
+    local_end = datetime.fromisoformat(end_today.get_json()["notice"]["expiresAt"]).astimezone(
+        ZoneInfo("America/Chicago")
+    )
+    assert local_end.strftime("%Y-%m-%d %H:%M:%S") == f"{today} 23:59:59"
+
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).replace(microsecond=0).isoformat()
+    expired_create = client.post(
+        "/api/room-notices",
+        headers=headers,
+        json={"scope": "org", "message": "Already over", "expiresAt": past},
+    )
+    assert expired_create.status_code == 400
+    assert "future" in expired_create.get_json()["error"]
+
+    long_label = client.post(
+        "/api/schedule-exceptions",
+        headers=headers,
+        json={"date": today, "scope": "org", "kind": "closed", "label": "X" * 81},
+    )
+    assert long_label.status_code == 400
+    assert "80" in long_label.get_json()["error"]
+
+    long_notice = client.post(
+        "/api/room-notices",
+        headers=headers,
+        json={"scope": "org", "message": "Y" * 141, "expiresPreset": "end_of_today"},
+    )
+    assert long_notice.status_code == 400
+    assert "140" in long_notice.get_json()["error"]

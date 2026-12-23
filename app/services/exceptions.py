@@ -65,7 +65,7 @@ def end_of_local_day_utc_iso(
     if not date_val:
         return None
     tz = church_zoneinfo(conn, default_tz=default_tz)
-    local_end = datetime.strptime(f"{date_val} 23:59", "%Y-%m-%d %H:%M").replace(tzinfo=tz)
+    local_end = datetime.strptime(f"{date_val} 23:59:59", "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz)
     return local_end.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 
@@ -99,7 +99,17 @@ def resolve_notice_expiry(
     parsed = parse_utc_iso(raw_expires)
     if parsed is None:
         return None, "Provide expiresPreset, expiresLocal, or a valid expiresAt timestamp"
-    return parsed.replace(microsecond=0).isoformat(), None
+    expires = parsed.replace(microsecond=0)
+    if expires <= datetime.now(timezone.utc):
+        return None, "expiresAt must be in the future"
+    return expires.isoformat(), None
+
+
+def require_max_length(raw_value, max_len: int, field_name: str) -> tuple[str | None, str | None]:
+    text = str(raw_value or "").strip()
+    if len(text) > max_len:
+        return None, f"{field_name} must be at most {max_len} characters"
+    return text, None
 
 
 def is_notice_active(expires_at: str | None, now_utc: datetime | None = None) -> bool:

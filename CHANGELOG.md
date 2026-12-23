@@ -15,6 +15,7 @@ Adds two first-class admin features that leave the recurring weekly schedule unt
 - **Resolution precedence:** A room-specific exception wins for that room; otherwise an organization-wide closure applies; otherwise the weekly schedule is unchanged. A room can still host a special event on a campus-wide closed day.
 - **Auto-expiring room notices:** High-contrast door-sign banners can target every room or one room, with End of today, End of tomorrow, or a custom local date/time. Expired notices disappear on the kiosk without a page reload.
 - **Admin, display, and tenancy:** `/a/<org>` gains a Special Dates & Notices panel. `/api/state` includes exceptions and notices so the existing 15-second poll picks up creates, edits, deletes, and expirations. Admin writes keep the existing login, CSRF, and per-tenant SQLite isolation. Schema version 9 migrations are idempotent for registry and tenant databases.
+- **Cleanup and validation:** Deleting an age group reassigns special-schedule slots or returns `409 REASSIGN_REQUIRED`. Excel replace import and snapshot rollback prune room closures and notices for rooms that no longer exist. Notice “End of today” expires at 23:59:59 local time, past `expiresAt` values are rejected, and over-long labels or messages return a 400 instead of being truncated.
 
 ### Upgrade Notes
 - Deploying this change migrates `hallbeacon.db` and every `data/tenants/*.db` file automatically. Existing rooms, classes, themes, and accounts are preserved.

@@ -275,15 +275,25 @@ def delete_age_group(group_id: str):
             "SELECT COUNT(*) FROM rooms WHERE default_age_group_id = ? OR override_age_group_id = ?",
             (group_id, group_id),
         ).fetchone()[0]
+        slot_count = db.execute(
+            "SELECT COUNT(*) FROM schedule_exception_slots WHERE age_group_id = ?", (group_id,)
+        ).fetchone()[0]
 
-        if class_count > 0 and not reassign_to:
+        if (class_count > 0 or slot_count > 0) and not reassign_to:
+            parts = []
+            if class_count:
+                parts.append(f"{class_count} class(es)")
+            if slot_count:
+                parts.append(f"{slot_count} special-schedule slot(s)")
+            assigned = " and ".join(parts)
             return (
                 jsonify(
                     {
-                        "error": f"Age group '{existing['label']}' is assigned to {class_count} class(es). Choose a replacement age group to reassign them.",
+                        "error": f"Age group '{existing['label']}' is assigned to {assigned}. Choose a replacement age group to reassign them.",
                         "code": "REASSIGN_REQUIRED",
                         "classCount": class_count,
                         "roomCount": room_count,
+                        "slotCount": slot_count,
                     }
                 ),
                 409,
@@ -309,6 +319,10 @@ def delete_age_group(group_id: str):
                 "UPDATE rooms SET override_age_group_id = ?, version = version + 1, updated_at = ? WHERE override_age_group_id = ?",
                 (reassign_to, now, group_id),
             )
+            db.execute(
+                "UPDATE schedule_exception_slots SET age_group_id = ? WHERE age_group_id = ?",
+                (reassign_to, group_id),
+            )
 
         was_default = bool(existing["is_default"])
         db.execute("DELETE FROM age_groups WHERE id = ?", (group_id,))
@@ -332,6 +346,7 @@ def delete_age_group(group_id: str):
                 "reassignedTo": reassign_to,
                 "reassignedClasses": class_count,
                 "reassignedRooms": room_count,
+                "reassignedSlots": slot_count,
             },
         )
 

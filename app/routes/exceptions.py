@@ -13,6 +13,7 @@ from app.services.exceptions import (
     list_room_notices,
     list_schedule_exceptions,
     replace_exception_slots,
+    require_max_length,
     resolve_notice_expiry,
     serialize_exception,
     serialize_notice,
@@ -61,7 +62,9 @@ def create_exception():
     if scope == "org" and kind != "closed":
         return jsonify({"error": "Organization-wide exceptions can only mark the campus closed"}), 400
 
-    label = str(body.get("label") or "").strip()[:EXCEPTION_LABEL_MAX]
+    label, label_err = require_max_length(body.get("label"), EXCEPTION_LABEL_MAX, "label")
+    if label_err:
+        return jsonify({"error": label_err}), 400
     slots = []
     if kind == "override":
         slots, slot_err = validate_override_slots(db, body.get("slots"))
@@ -134,7 +137,9 @@ def update_exception(exception_id: int):
 
     label = existing["label"]
     if "label" in body:
-        label = str(body.get("label") or "").strip()[:EXCEPTION_LABEL_MAX]
+        label, label_err = require_max_length(body.get("label"), EXCEPTION_LABEL_MAX, "label")
+        if label_err:
+            return jsonify({"error": label_err}), 400
 
     slots = None
     if kind == "override":
@@ -215,7 +220,9 @@ def create_notice():
     if scope_err:
         return jsonify({"error": scope_err}), 400
 
-    message = str(body.get("message") or "").strip()[:NOTICE_MESSAGE_MAX]
+    message, message_err = require_max_length(body.get("message"), NOTICE_MESSAGE_MAX, "message")
+    if message_err:
+        return jsonify({"error": message_err}), 400
     if not message:
         return jsonify({"error": "message is required"}), 400
 
@@ -271,7 +278,9 @@ def update_notice(notice_id: int):
 
     message = existing["message"]
     if "message" in body:
-        message = str(body.get("message") or "").strip()[:NOTICE_MESSAGE_MAX]
+        message, message_err = require_max_length(body.get("message"), NOTICE_MESSAGE_MAX, "message")
+        if message_err:
+            return jsonify({"error": message_err}), 400
         if not message:
             return jsonify({"error": "message is required"}), 400
 
