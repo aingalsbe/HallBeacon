@@ -4,10 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0F172A" />
-  <meta name="description" content="HallBeacon is digital room and classroom signage for churches, schools, and campuses. iPad kiosk mode, Apple Business Manager, and instant pairing." />
+  <meta name="description" content="HallBeacon is digital room and classroom signage for churches, schools, and campuses. Try a live iPad door-sign demo, then pair wall displays in kiosk mode." />
   <title>HallBeacon · Digital room and classroom signage</title>
   <link rel="icon" href="/assets/hallbeacon-touch.png" />
   <link rel="apple-touch-icon" href="/assets/hallbeacon-touch.png" />
+  <link rel="preload" href="/assets/fonts/plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/assets/door-sign-101.webp" as="image" type="image/webp" />
   <link rel="stylesheet" href="/assets/site.css" />
 </head>
 <body>
@@ -19,17 +21,20 @@
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="/" aria-current="page">Home</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#demo">Live demo</a>
         <a href="/support">Support</a>
         <a href="/privacy">Privacy</a>
         <a href="/terms">Terms</a>
+        <a class="nav-cta" href="#get-started">Get Started</a>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="wrap">
-    <section class="hero">
+  <main id="main">
+    <section class="hero wrap">
       <div class="hero-grid">
-        <div>
+        <div class="hero-copy">
           <div class="kicker">Churches · Schools · Campuses</div>
           <h1>Live door signs for every room.</h1>
           <p class="lede">
@@ -37,20 +42,114 @@
             Organizations publish a schedule once; every paired display stays in sync.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="/support">Setup guide</a>
-            <a class="btn btn-ghost" href="https://hallbeacon.app">Open HallBeacon</a>
+            <a class="btn btn-primary" href="https://hallbeacon.app/d/demo/101?kiosk=1" target="_blank" rel="noopener">Try Live Demo</a>
+            <a class="btn btn-ghost" href="#get-started">Get Started</a>
           </div>
+          <p class="hero-note">Try Live Demo opens the current Room 101 sign in a new tab. The iPad image is a capture from the HallBeacon Demo org. The native iPad app is still coming soon to the App Store.</p>
         </div>
-        <aside class="hero-card">
-          <img class="icon" src="/assets/hallbeacon-icon.png" alt="HallBeacon lighthouse icon" />
-          <h2>iPad kiosk app</h2>
-          <p>Full-screen door displays, local admin PIN, QR pairing, and Apple Business Manager configuration for supervised fleets.</p>
-          <div class="badge">App Store · Coming Soon</div>
-        </aside>
+        <figure class="hero-device">
+          <div class="ipad" aria-hidden="false">
+            <span class="ipad-camera" aria-hidden="true"></span>
+            <picture>
+              <source type="image/webp" srcset="/assets/door-sign-101-800.webp 800w, /assets/door-sign-101.webp 1600w" sizes="(max-width: 860px) 92vw, 520px" />
+              <img src="/assets/door-sign-101.png" width="1600" height="1200" alt="HallBeacon door sign on a 13-inch iPad for Room 101, Adult Study, in session" />
+            </picture>
+          </div>
+          <figcaption>Room 101 · Adult Study · captured from the Demo org</figcaption>
+        </figure>
       </div>
     </section>
 
-    <section class="section">
+    <section class="section wrap" id="demo">
+      <h2>Real door signs from the Demo org</h2>
+      <p class="section-lead">These 13-inch iPad captures come from the HallBeacon Demo org. Open any room to try the live kiosk display; the current class follows today’s schedule.</p>
+
+      <div class="room-switcher">
+        <input class="room-radio" type="radio" name="room-sign" id="sign-101" checked />
+        <input class="room-radio" type="radio" name="room-sign" id="sign-204" />
+        <input class="room-radio" type="radio" name="room-sign" id="sign-gym" />
+
+        <div class="room-tabs" role="tablist" aria-label="Demo rooms">
+          <label for="sign-101">Room 101</label>
+          <label for="sign-204">Room 204</label>
+          <label for="sign-gym">Gym</label>
+        </div>
+
+        <div class="room-stage">
+          <article class="room-panel room-panel-101">
+            <div class="ipad">
+              <span class="ipad-camera" aria-hidden="true"></span>
+              <picture>
+                <source type="image/webp" srcset="/assets/door-sign-101-800.webp 800w, /assets/door-sign-101.webp 1600w" sizes="(max-width: 860px) 92vw, 640px" />
+                <img src="/assets/door-sign-101.png" width="1600" height="1200" alt="Room 101 door sign showing Adult Study in session" />
+              </picture>
+            </div>
+            <div class="room-copy">
+              <p class="room-kicker">Adults · In session</p>
+              <h3>Room 101 — Adult Study</h3>
+              <p>Current class, time remaining, and the next session stay readable from the hallway.</p>
+              <a class="btn btn-primary" href="https://hallbeacon.app/d/demo/101?kiosk=1" target="_blank" rel="noopener">Open Room 101 demo</a>
+            </div>
+          </article>
+
+          <article class="room-panel room-panel-204">
+            <div class="ipad">
+              <span class="ipad-camera" aria-hidden="true"></span>
+              <picture>
+                <source type="image/webp" srcset="/assets/door-sign-204-800.webp 800w, /assets/door-sign-204.webp 1600w" sizes="(max-width: 860px) 92vw, 640px" />
+                <img src="/assets/door-sign-204.png" width="1600" height="1200" alt="Room 204 door sign showing Choir Rehearsal in session" />
+              </picture>
+            </div>
+            <div class="room-copy">
+              <p class="room-kicker">Adults · In session</p>
+              <h3>Room 204 — Choir Rehearsal</h3>
+              <p>Evening rehearsals use the same live clock, progress bar, and up-next strip as morning classes.</p>
+              <a class="btn btn-primary" href="https://hallbeacon.app/d/demo/204?kiosk=1" target="_blank" rel="noopener">Open Room 204 demo</a>
+            </div>
+          </article>
+
+          <article class="room-panel room-panel-gym">
+            <div class="ipad">
+              <span class="ipad-camera" aria-hidden="true"></span>
+              <picture>
+                <source type="image/webp" srcset="/assets/door-sign-gym-800.webp 800w, /assets/door-sign-gym.webp 1600w" sizes="(max-width: 860px) 92vw, 640px" />
+                <img src="/assets/door-sign-gym.png" width="1600" height="1200" alt="Gym door sign showing Community Open Gym in session" />
+              </picture>
+            </div>
+            <div class="room-copy">
+              <p class="room-kicker">Special event · In session</p>
+              <h3>Gym — Community Open Gym</h3>
+              <p>Shared spaces keep their own color, schedule, and next event without a separate display app.</p>
+              <a class="btn btn-primary" href="https://hallbeacon.app/d/demo/gym?kiosk=1" target="_blank" rel="noopener">Open Gym demo</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="how-it-works">
+      <h2>How it works</h2>
+      <p class="section-lead">Three steps take a campus from a published schedule to locked hallway displays.</p>
+      <ol class="steps">
+        <li class="step">
+          <span class="step-num" aria-hidden="true">1</span>
+          <h3>Publish your schedule once</h3>
+          <p>Admins upload or edit the weekly schedule in the organization portal. Rooms, colors, and class times go live together.</p>
+        </li>
+        <li class="step">
+          <span class="step-num" aria-hidden="true">2</span>
+          <h3>Pair wall iPads</h3>
+          <p>Assign each display with a 6-digit code, a QR scan, or Apple Business Manager / MDM for supervised fleets.</p>
+        </li>
+        <li class="step">
+          <span class="step-num" aria-hidden="true">3</span>
+          <h3>Lock in kiosk mode</h3>
+          <p>The door sign fills the iPad and stays in sync. Staff can return to setup with a hidden corner gesture and a local admin PIN.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section wrap">
       <h2>Built for the hallway, not a dashboard</h2>
       <p class="section-lead">HallBeacon is designed for the iPad on the door: readable at a glance, locked in kiosk mode, and ready for a campus fleet.</p>
       <div class="grid">
@@ -81,12 +180,32 @@
       </div>
     </section>
 
-    <section class="store-band" id="app-store">
-      <h2>HallBeacon for iPad · Coming Soon</h2>
-      <p>
-        The native iPad app is in App Store preparation. Until it is available, organizations can run HallBeacon door displays in Safari kiosk mode
-        and follow the setup guide for pairing, MDM keys, and Single App Mode.
-      </p>
+    <section class="wrap">
+      <div class="store-band" id="app-store">
+        <div>
+          <h2>HallBeacon for iPad · Coming Soon</h2>
+          <p>
+            The native iPad app is in App Store preparation. Until it is available, organizations can run HallBeacon door displays in Safari kiosk mode
+            and follow the setup guide for pairing, MDM keys, and Single App Mode.
+          </p>
+        </div>
+        <div class="badge">App Store · Coming Soon</div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="get-started">
+      <div class="cta-panel">
+        <div>
+          <div class="kicker">Onboarding</div>
+          <h2>Get Started with HallBeacon</h2>
+          <p class="section-lead">Tell HipFog LLC about your campus, rooms, and iPad fleet. We will help you publish a schedule, pair displays, and lock kiosk mode.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn btn-primary" href="mailto:support@hallbeaconsigns.com?subject=HallBeacon%20Onboarding%20Inquiry">Email onboarding</a>
+          <a class="btn btn-ghost" href="/support">Read the setup guide</a>
+        </div>
+        <p class="cta-contact">HipFog LLC · <a href="mailto:support@hallbeaconsigns.com">support@hallbeaconsigns.com</a></p>
+      </div>
     </section>
   </main>
 

@@ -12,6 +12,7 @@ Prepares HallBeacon for public free App Store distribution as an **iPad-only** a
 
 ### Marketing site (`hallbeaconsigns.com`)
 - **Static site in `site/`:** Self-contained pages for `/`, `/support`, `/privacy`, and `/terms`, published as HipFog LLC with email-only contact `support@hallbeaconsigns.com`. Clean URLs match Nginx `try_files $uri $uri.html $uri/ =404;`.
+- **Homepage refresh:** Real Demo-org iPad door-sign captures, a live demo CTA, a 3-step How it works flow, and a Get Started onboarding section. `/support`, `/privacy`, `/terms`, and the App Store Coming Soon status stay in place.
 - **Hostname split on `hallbeacon-prod-1`:** Documented Nginx configuration serves `site/` for `hallbeaconsigns.com` while `hallbeacon.app` keeps proxying the Flask app, including `/d/`, `/a/`, `/pair`, and `/api/`. Daily SQLite backups on that droplet upload to Cloudflare R2.
 
 ### iPad App Store prep
