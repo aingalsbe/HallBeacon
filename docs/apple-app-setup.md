@@ -55,7 +55,7 @@ Public pages list HipFog LLC and `support@hallbeaconsigns.com` only. Do not add 
 
 ## 2. Configure GitHub Repository Secrets
 
-In your GitHub repository under **Settings -> Secrets and variables -> Actions**, add these four secrets:
+In your GitHub repository under **Settings -> Secrets and variables -> Actions**, add these secrets. The TestFlight workflow in [`.github/workflows/ios-testflight.yml`](../.github/workflows/ios-testflight.yml) reads all six:
 
 | Secret | Value |
 | :--- | :--- |
@@ -63,21 +63,41 @@ In your GitHub repository under **Settings -> Secrets and variables -> Actions**
 | `ASC_KEY_ID` | The Key ID of your App Store Connect `.p8` key |
 | `ASC_ISSUER_ID` | The Issuer ID shown on the App Store Connect API page |
 | `ASC_KEY_BASE64` | Base64-encoded contents of your `.p8` file |
+| `IOS_DEV_CERT_BASE64` | Base64-encoded Apple Development certificate (`.p12`) used to sign the archive |
+| `IOS_DEV_CERT_PASSWORD` | Password for that `.p12` certificate |
 
-To base64-encode your `.p8` file on Windows PowerShell:
+To base64-encode a file on Windows PowerShell:
 ```powershell
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("AuthKey_XXXXXX.p8")) | Set-Clipboard
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("AppleDevelopment.p12")) | Set-Clipboard
 ```
 
 ---
 
 ## 3. Build & Upload to TestFlight via GitHub Actions
 
-1. Push a branch that changes `apple/HallBeacon/**`.
-   - The **Simulator Compile Check** (`build-check`) runs automatically on pushes and pull requests touching `apple/HallBeacon/**` and requires **no secrets**.
-2. When your secrets are configured, go to **Actions -> HallBeacon iOS Build -> Run workflow**:
-   - Set **`upload_to_testflight`** to **`true`**.
-   - The workflow generates `HallBeacon.xcodeproj` via **XcodeGen**, archives a signed `.ipa`, and uploads it directly to **TestFlight**.
+HallBeacon uses two GitHub Actions workflows. Simulator checks stay separate from signed TestFlight uploads.
+
+1. **Simulator compile check** — [`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) (`HallBeacon iOS Build`)
+   - Runs automatically on pushes to `main` and on pull requests that change `apple/HallBeacon/**` or that workflow file.
+   - Requires **no** Apple secrets.
+2. **TestFlight upload** — [`.github/workflows/ios-testflight.yml`](../.github/workflows/ios-testflight.yml) (`HallBeacon TestFlight Upload`)
+   - Runs when an `ios-v*` tag is pushed, or from **Actions -> HallBeacon TestFlight Upload -> Run workflow**.
+   - The workflow generates `HallBeacon.xcodeproj` via **XcodeGen**, archives a signed `.ipa`, and uploads it to **TestFlight**.
+   - The latest verified TestFlight build is the annotated tag `ios-v1.0.0-b8` (iPad-only target and Setup Privacy Policy link).
+
+To upload a new TestFlight build from `main`:
+
+```bash
+git checkout main
+git pull --ff-only origin main
+git tag -a ios-v1.0.0-b9 -m "Short description of this iPad build"
+git push origin ios-v1.0.0-b9
+```
+
+Use the next unused `ios-v*` suffix after `ios-v1.0.0-b8`. Prefer an annotated tag (`git tag -a`) so the tag message records what changed. After the **HallBeacon TestFlight Upload** run succeeds, install the new build from Apple's TestFlight app.
+
+Signed TestFlight uploads use this `ios-v*` tag workflow. **HallBeacon iOS Build** is the unsigned simulator compile check only.
 
 ---
 
