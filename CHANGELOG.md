@@ -5,6 +5,22 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
+## [Unreleased] — Date-specific schedule exceptions and auto-expiring room notices
+
+### Overview
+Adds two first-class admin features that leave the recurring weekly schedule untouched: date-specific closures and special-room schedules, plus temporary door notices that hide themselves after a chosen expiration. Existing tenant databases migrate in place on boot. This entry is unreleased: it is not a tagged `vX.Y.Z` release, and `BUILD_ID` is unchanged.
+
+### Highlights
+- **Date-specific schedule exceptions:** Admins can mark the organization or one room Closed / Cancelled for a local `YYYY-MM-DD` date, or replace one room’s classes that day with a special schedule. Weekly rows are never edited and return automatically the next local calendar day.
+- **Resolution precedence:** A room-specific exception wins for that room; otherwise an organization-wide closure applies; otherwise the weekly schedule is unchanged. A room can still host a special event on a campus-wide closed day.
+- **Auto-expiring room notices:** High-contrast door-sign banners can target every room or one room, with End of today, End of tomorrow, or a custom local date/time. Expired notices disappear on the kiosk without a page reload.
+- **Admin, display, and tenancy:** `/a/<org>` gains a Special Dates & Notices panel. `/api/state` includes exceptions and notices so the existing 15-second poll picks up creates, edits, deletes, and expirations. Admin writes keep the existing login, CSRF, and per-tenant SQLite isolation. Schema version 9 migrations are idempotent for registry and tenant databases.
+
+### Upgrade Notes
+- Deploying this change migrates `hallbeacon.db` and every `data/tenants/*.db` file automatically. Existing rooms, classes, themes, and accounts are preserved.
+
+---
+
 ## [Unreleased] — hallbeaconsigns.com site, iPad App Store prep, and docs cleanup
 
 ### Overview

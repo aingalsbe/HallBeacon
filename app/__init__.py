@@ -4,11 +4,12 @@ from flask import Flask, Response, g, jsonify, redirect, request, send_from_dire
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.config import load_config, validate_security_config
-from app.db import close_db, connect, get_registry_db, init_db
+from app.db import close_db, connect, get_registry_db, init_db, migrate_tenant_databases
 from app.routes.age_groups import age_groups_bp
 from app.routes.audit import audit_bp
 from app.routes.auth import auth_bp
 from app.routes.classes import classes_bp
+from app.routes.exceptions import exceptions_bp
 from app.routes.imports import imports_bp
 from app.routes.rooms import rooms_bp
 from app.routes.settings import settings_bp
@@ -71,6 +72,7 @@ def create_app(test_config=None) -> Flask:
         default_timezone=app.config["CHURCH_TIMEZONE"],
         seed_sample=not bool(app.config.get("MULTI_TENANT_ONLY")),
     )
+    migrate_tenant_databases(app.config["DATA_DIR"], app.config["CHURCH_TIMEZONE"])
 
     conn = connect(app.config["DB_PATH"])
     try:
@@ -147,6 +149,7 @@ def create_app(test_config=None) -> Flask:
     app.register_blueprint(tenants_bp)
     app.register_blueprint(rooms_bp)
     app.register_blueprint(classes_bp)
+    app.register_blueprint(exceptions_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(themes_bp)
 

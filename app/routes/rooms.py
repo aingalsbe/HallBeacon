@@ -5,6 +5,7 @@ from flask import Blueprint, jsonify, request
 from app.db import bump_state_version, get_db, utc_now_iso, write_transaction
 from app.routes.auth import require_admin
 from app.services.audit import log_audit
+from app.services.exceptions import delete_room_scoped_records
 from app.services.schedule import natural_sort_key, resolve_age_group_id, serialize_room
 
 
@@ -170,6 +171,7 @@ def delete_room(room_id: str):
             "SELECT COUNT(*) FROM classes WHERE room_id = ?", (room_id,)
         ).fetchone()[0]
         # Foreign key ON DELETE SET NULL automatically keeps classes intact as unassigned
+        delete_room_scoped_records(db, room_id)
         db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
         state_version = bump_state_version(db)
         log_audit(
