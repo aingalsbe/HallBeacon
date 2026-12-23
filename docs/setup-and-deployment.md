@@ -147,8 +147,8 @@ networks:
 APP_ENV=production
 PORT=3002
 SESSION_SECRET=<64-char-random-hex-from-openssl-rand-hex-32>
-INITIAL_ADMIN_USERNAME=aaron
-INITIAL_ADMIN_DISPLAY_NAME="Aaron Ingalsbe"
+INITIAL_ADMIN_USERNAME=admin
+INITIAL_ADMIN_DISPLAY_NAME="Primary Admin"
 INITIAL_ADMIN_PASSWORD_HASH=<scrypt-hash-from-app-cli-hash-password>
 COOKIE_SECURE=true
 SESSION_LIFETIME_HOURS=8
