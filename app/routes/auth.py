@@ -15,6 +15,14 @@ from app.security import (
     verify_csrf_token,
 )
 from app.services.audit import log_audit
+from app.billing import (
+    DEMO_READ_ONLY_MESSAGE,
+    GRACE_READ_ONLY_MESSAGE,
+    evaluate_billing_access,
+    get_request_tenant,
+    is_demo_tenant,
+)
+from app.rbac import can_manage_schedule, can_view_billing, is_owner_role
 from app.services.users import (
     authenticate_user,
     hash_password,
@@ -53,7 +61,7 @@ def load_session_user():
     return row
 
 
-def require_admin(view_fn):
+def require_authenticated(view_fn):
     @wraps(view_fn)
     def wrapped(*args, **kwargs):
         user = load_session_user()
@@ -76,15 +84,65 @@ def require_admin(view_fn):
     return wrapped
 
 
+def require_admin(view_fn):
+    @wraps(view_fn)
+    @require_authenticated
+    def wrapped(*args, **kwargs):
+        if not can_manage_schedule(g.current_user["role"]):
+            return jsonify({"error": "Admin privileges required"}), 403
+        if request.method in MUTATING_METHODS:
+            tenant = get_request_tenant()
+            demo_write_allowlist = {"tenants.generate_pair_code"}
+            if is_demo_tenant(tenant) and request.endpoint not in demo_write_allowlist:
+                return jsonify({"error": DEMO_READ_ONLY_MESSAGE, "code": "DEMO_READ_ONLY"}), 403
+            access = evaluate_billing_access(tenant)
+            if not access["writesAllowed"]:
+                return (
+                    jsonify(
+                        {
+                            "error": GRACE_READ_ONLY_MESSAGE,
+                            "code": "BILLING_READ_ONLY",
+                            "accessState": access["state"],
+                        }
+                    ),
+                    403,
+                )
+        return view_fn(*args, **kwargs)
+
+    return wrapped
+
+
 def require_super_admin(view_fn):
     @wraps(view_fn)
     @require_admin
     def wrapped(*args, **kwargs):
-        if g.current_user["role"] != "super_admin":
-            return jsonify({"error": "Super admin privileges required"}), 403
+        if not is_owner_role(g.current_user["role"]):
+            return jsonify({"error": "Owner privileges required"}), 403
         return view_fn(*args, **kwargs)
 
     return wrapped
+
+
+def require_owner(view_fn):
+    return require_super_admin(view_fn)
+
+
+def require_billing_access(view_fn):
+    @wraps(view_fn)
+    @require_authenticated
+    def wrapped(*args, **kwargs):
+        if not can_view_billing(g.current_user):
+            return jsonify({"error": "Billing access required"}), 403
+        return view_fn(*args, **kwargs)
+
+    return wrapped
+
+
+def reject_demo_password_mutation():
+    """Shared demo logins must keep a stable password for App Review."""
+    if is_demo_tenant(get_request_tenant()):
+        return jsonify({"error": DEMO_READ_ONLY_MESSAGE, "code": "DEMO_READ_ONLY"}), 403
+    return None
 
 
 @auth_bp.route("/api/auth", methods=["GET"])
@@ -221,8 +279,12 @@ def logout():
 
 
 @auth_bp.route("/api/auth/change-password", methods=["POST"])
-@require_admin
+@require_authenticated
 def change_own_password():
+    blocked = reject_demo_password_mutation()
+    if blocked:
+        return blocked
+
     body = request.get_json(silent=True) or {}
     current_pwd = str(body.get("currentPassword") or "")
     new_pwd = str(body.get("newPassword") or "")
@@ -293,6 +355,10 @@ def validate_reset_token(token: str):
 
 @auth_bp.route("/api/auth/complete-reset", methods=["POST"])
 def complete_password_reset():
+    blocked = reject_demo_password_mutation()
+    if blocked:
+        return blocked
+
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         return jsonify({"error": "Invalid JSON body"}), 400
@@ -362,6 +428,7 @@ def complete_password_reset():
     session["user_id"] = fresh_user["id"]
     session["username"] = fresh_user["username"]
     session["role"] = fresh_user["role"]
+    session["tenant_slug"] = g.get("tenant_slug") or ""
     session["session_version"] = fresh_user["session_version"]
     session.permanent = True
     csrf_token = rotate_csrf_token()

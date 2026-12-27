@@ -24,7 +24,7 @@ def _app(tmp_path, *, multi_tenant_only):
 def _seed_orgs(app, tmp_path):
     reg = connect(app.config["DB_PATH"])
     try:
-        create_tenant(reg, tmp_path, slug="lbc", name="Lenexa Baptist Church", app_config=app.config)
+        create_tenant(reg, tmp_path, slug="lbc", name="Lenexa Baptist Church", app_config=app.config, allow_reserved=True)
         create_tenant(reg, tmp_path, slug="grace", name="Grace Fellowship", app_config=app.config)
     finally:
         reg.close()

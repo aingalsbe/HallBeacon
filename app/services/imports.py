@@ -3,6 +3,7 @@ import json
 import secrets
 import sqlite3
 
+from app.billing import enforce_room_cap
 from app.db import bump_state_version, utc_now_iso, write_transaction
 from app.services.audit import log_audit
 from app.services.exceptions import prune_orphaned_room_records
@@ -75,6 +76,8 @@ def commit_staged_import(
     preserve_room_notices: bool = True,
     preserve_room_overrides: bool = True,
     preserve_admin_classes: bool = True,
+    max_rooms: int | None = None,
+    plan_tier: str | None = None,
 ) -> dict:
     if mode not in ("replace", "merge"):
         raise ValueError("Import mode must be 'replace' or 'merge'.")
@@ -141,6 +144,12 @@ def commit_staged_import(
             r["id"]: dict(r)
             for r in conn.execute("SELECT * FROM rooms").fetchall()
         }
+
+        if mode == "replace":
+            enforce_room_cap(len(incoming_rooms), max_rooms, plan_tier)
+        else:
+            resulting = set(existing_rooms) | set(incoming_rooms)
+            enforce_room_cap(len(resulting), max_rooms, plan_tier)
 
         if mode == "replace":
             preserved_admin = []
@@ -349,6 +358,8 @@ def rollback_to_snapshot(
     snapshot_id: int,
     user_id: int,
     actor_ip: str,
+    max_rooms: int | None = None,
+    plan_tier: str | None = None,
 ) -> dict:
     now_iso = utc_now_iso()
     with write_transaction(conn):
@@ -357,6 +368,7 @@ def rollback_to_snapshot(
             raise LookupError(f"Snapshot #{snapshot_id} not found.")
 
         target_state = json.loads(snap["payload_json"])
+        enforce_room_cap(len(target_state.get("rooms") or []), max_rooms, plan_tier)
         valid_age_ids = {r["id"] for r in conn.execute("SELECT id FROM age_groups").fetchall()}
         default_age_row = conn.execute(
             "SELECT id FROM age_groups ORDER BY is_default DESC, sort_order ASC LIMIT 1"

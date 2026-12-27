@@ -8,6 +8,7 @@ from app.db import close_db, connect, get_registry_db, init_db, migrate_tenant_d
 from app.routes.age_groups import age_groups_bp
 from app.routes.audit import audit_bp
 from app.routes.auth import auth_bp
+from app.routes.billing import billing_bp
 from app.routes.classes import classes_bp
 from app.routes.exceptions import exceptions_bp
 from app.routes.imports import imports_bp
@@ -97,6 +98,7 @@ def create_app(test_config=None) -> Flask:
         g.tenant_name = tenant["name"]
         g.tenant_db_path = db_path
         g.tenant_assets_dir = assets_dir
+        g.tenant_record = tenant
         return None
 
     @app.before_request
@@ -141,6 +143,7 @@ def create_app(test_config=None) -> Flask:
         return response
 
     app.register_blueprint(auth_bp)
+    app.register_blueprint(billing_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(audit_bp)
     app.register_blueprint(age_groups_bp)

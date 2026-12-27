@@ -1318,7 +1318,7 @@
                 <h3 class="text-base font-semibold text-white">Staff Admin Accounts</h3>
                 <span id="adminUsersCountBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">0</span>
               </div>
-              <p class="text-xs text-slate-400">Super-Admin only. Create named accounts, unlock locked users, and send single-use expiring recovery links.</p>
+              <p class="text-xs text-slate-400">Owner only. Create named accounts, unlock locked users, and send single-use expiring recovery links.</p>
             </div>
             <div class="flex items-center gap-2.5">
               <span id="smtpStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border bg-slate-800 text-slate-300 border-slate-700"></span>
@@ -1355,7 +1355,8 @@
                 <span class="block mb-1">Role</span>
                 <select id="newUserRole" class="w-full bg-slate-800 text-slate-100 text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   <option value="admin">Admin</option>
-                  <option value="super_admin">Super Admin</option>
+                  <option value="owner">Owner</option>
+                  <option value="billing_contact">Billing Contact</option>
                 </select>
               </label>
               <button type="submit" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">

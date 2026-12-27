@@ -10,7 +10,7 @@ import time
 from flask import current_app, g
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 DEFAULT_AGE_GROUPS = [
     {
@@ -420,6 +420,51 @@ def _apply_migration_v9(conn: sqlite3.Connection):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_room_notices_room ON room_notices(scope, room_id)")
 
 
+def _apply_migration_v10(conn: sqlite3.Connection):
+    tables = {
+        row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    if "tenants" in tables:
+        _ensure_column(conn, "tenants", "plan_tier", "TEXT NOT NULL DEFAULT 'comped'")
+        _ensure_column(conn, "tenants", "max_rooms", "INTEGER")
+        _ensure_column(conn, "tenants", "billing_status", "TEXT NOT NULL DEFAULT 'comped'")
+        _ensure_column(conn, "tenants", "billing_method", "TEXT NOT NULL DEFAULT 'none'")
+        _ensure_column(conn, "tenants", "po_number", "TEXT")
+        _ensure_column(conn, "tenants", "billing_email", "TEXT")
+        _ensure_column(conn, "tenants", "trial_ends_at", "TEXT")
+        _ensure_column(conn, "tenants", "grace_until", "TEXT")
+        _ensure_column(conn, "tenants", "current_period_end", "TEXT")
+        _ensure_column(conn, "tenants", "stripe_customer_id", "TEXT")
+        _ensure_column(conn, "tenants", "stripe_subscription_id", "TEXT")
+        conn.execute(
+            """
+            UPDATE tenants
+            SET plan_tier = 'comped', billing_status = 'comped', max_rooms = NULL,
+                billing_method = COALESCE(NULLIF(billing_method, ''), 'none')
+            WHERE slug = 'lbc'
+            """
+        )
+        conn.execute(
+            """
+            UPDATE tenants
+            SET plan_tier = 'demo', billing_status = 'demo', max_rooms = NULL,
+                billing_method = COALESCE(NULLIF(billing_method, ''), 'none')
+            WHERE slug = 'demo'
+            """
+        )
+
+    if "users" in tables:
+        _ensure_column(conn, "users", "is_billing_contact", "INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE users SET role = 'owner' WHERE role = 'super_admin'")
+        conn.execute(
+            """
+            UPDATE users
+            SET is_billing_contact = 1
+            WHERE role = 'billing_contact' AND is_billing_contact = 0
+            """
+        )
+
+
 def _apply_migration_v8(conn: sqlite3.Connection):
     conn.execute(
         """
@@ -664,6 +709,10 @@ def init_db(
                 version = 8
             if version < 9:
                 _apply_migration_v9(conn)
+                conn.execute("PRAGMA user_version = 9;")
+                version = 9
+            if version < 10:
+                _apply_migration_v10(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
 
             now = utc_now_iso()

@@ -70,7 +70,7 @@ def test_multi_admin_rbac_and_immediate_revocation(tmp_path):
     r = _login(super_client, "aaron", "AaronSuperPassword1!")
     assert r.status_code == 200
     super_data = r.get_json()
-    assert super_data["user"]["role"] == "super_admin"
+    assert super_data["user"]["role"] == "owner"
     assert "password_hash" not in super_data["user"]
     super_headers = {"X-CSRF-Token": super_data["csrfToken"]}
 
@@ -134,7 +134,7 @@ def test_multi_admin_rbac_and_immediate_revocation(tmp_path):
     assert deact.status_code == 200
     assert staff_client.patch("/api/rooms/101", json={"note": "Revoked"}, headers=staff_headers).status_code == 401
 
-    # Last super_admin cannot deactivate or demote themselves
+    # Last owner cannot deactivate or demote themselves
     aaron_id = super_data["user"]["id"]
     assert super_client.patch(f"/api/users/{aaron_id}", json={"isActive": False}, headers=super_headers).status_code == 400
     assert super_client.patch(f"/api/users/{aaron_id}", json={"role": "admin"}, headers=super_headers).status_code == 400

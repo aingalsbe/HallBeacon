@@ -21,7 +21,7 @@ def test_multi_tenant_isolation_routing_and_pairing(tmp_path):
     app = _make_app(tmp_path)
     reg_conn = connect(app.config["DB_PATH"])
     try:
-        create_tenant(reg_conn, tmp_path, slug="lbc", name="Lenexa Baptist Church", app_config=app.config)
+        create_tenant(reg_conn, tmp_path, slug="lbc", name="Lenexa Baptist Church", app_config=app.config, allow_reserved=True)
         create_tenant(reg_conn, tmp_path, slug="grace", name="Grace Fellowship", app_config=app.config)
     finally:
         reg_conn.close()
@@ -117,6 +117,7 @@ def test_import_existing_db_into_tenant(tmp_path):
             slug="lbc",
             name="Lenexa Baptist Church",
             source_db_path=legacy_app.config["DB_PATH"],
+            allow_reserved=True,
         )
     finally:
         reg_conn.close()
