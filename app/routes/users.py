@@ -7,8 +7,8 @@ from app.routes.auth import require_super_admin
 from app.security import get_user_lockout_map, unlock_user_account
 from app.services.audit import log_audit
 from app.services.mailer import EmailDeliveryError, get_email_provider, is_smtp_configured, send_recovery_email
+from app.rbac import VALID_ROLES, is_owner_role, normalize_assignable_role
 from app.services.users import (
-    VALID_ROLES,
     create_password_reset_token,
     hash_password,
     normalize_email,
@@ -26,7 +26,7 @@ users_bp = Blueprint("users", __name__)
 def list_users():
     db = get_db()
     rows = db.execute(
-        "SELECT * FROM users ORDER BY CASE role WHEN 'super_admin' THEN 0 ELSE 1 END, username ASC"
+        "SELECT * FROM users ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'super_admin' THEN 0 ELSE 1 END, username ASC"
     ).fetchall()
     lockouts = get_user_lockout_map(db)
     provider = get_email_provider(current_app.config)
@@ -66,9 +66,10 @@ def create_user():
     if email is None:
         return jsonify({"error": "Invalid email address format"}), 400
 
-    role = str(body.get("role") or "admin").strip().lower()
+    role = normalize_assignable_role(body.get("role") or "admin")
     if role not in VALID_ROLES:
-        return jsonify({"error": "Role must be 'admin' or 'super_admin'"}), 400
+        return jsonify({"error": "Role must be 'owner', 'admin', or 'billing_contact'"}), 400
+    is_billing_contact = 1 if (role == "billing_contact" or body.get("isBillingContact")) else 0
 
     password = str(body.get("password") or "")
     min_len = int(current_app.config.get("MIN_PASSWORD_LENGTH", 10))
@@ -85,10 +86,10 @@ def create_user():
             cur = db.execute(
                 """
                 INSERT INTO users
-                    (username, display_name, email, password_hash, role, is_active, must_change_password, session_version, created_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?)
+                    (username, display_name, email, password_hash, role, is_active, must_change_password, session_version, is_billing_contact, created_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, 1, ?, ?)
                 """,
-                (username, display_name, email, hash_password(password), role, must_change, now),
+                (username, display_name, email, hash_password(password), role, must_change, is_billing_contact, now),
             )
             new_id = cur.lastrowid
             log_audit(
@@ -96,7 +97,13 @@ def create_user():
                 action="user_created",
                 target_type="user",
                 target_id=str(new_id),
-                details={"username": username, "displayName": display_name, "email": email, "role": role},
+                details={
+                "username": username,
+                "displayName": display_name,
+                "email": email,
+                "role": role,
+                "isBillingContact": bool(is_billing_contact),
+            },
             )
             row = db.execute("SELECT * FROM users WHERE id = ?", (new_id,)).fetchone()
     except sqlite3.IntegrityError:
@@ -132,25 +139,34 @@ def update_user(user_id: int):
 
         role = existing["role"]
         if "role" in body:
-            role = str(body["role"] or "").strip().lower()
+            role = normalize_assignable_role(body.get("role"))
             if role not in VALID_ROLES:
-                return jsonify({"error": "Role must be 'admin' or 'super_admin'"}), 400
+                return jsonify({"error": "Role must be 'owner', 'admin', or 'billing_contact'"}), 400
+
+        is_billing_contact = existing["is_billing_contact"] if "is_billing_contact" in existing.keys() else 0
+        if "isBillingContact" in body:
+            is_billing_contact = 1 if body.get("isBillingContact") else 0
+        if role == "billing_contact":
+            is_billing_contact = 1
 
         is_active = existing["is_active"]
         if "isActive" in body:
             is_active = 1 if body["isActive"] else 0
 
-        # Protect against locking out the system by removing the last active super_admin
-        was_active_super = existing["role"] == "super_admin" and existing["is_active"] == 1
-        will_be_active_super = role == "super_admin" and is_active == 1
-        if was_active_super and not will_be_active_super:
-            other_supers = db.execute(
-                "SELECT COUNT(*) FROM users WHERE role = 'super_admin' AND is_active = 1 AND id != ?",
+        # Protect against locking out the system by removing the last active owner
+        was_active_owner = is_owner_role(existing["role"]) and existing["is_active"] == 1
+        will_be_active_owner = is_owner_role(role) and is_active == 1
+        if was_active_owner and not will_be_active_owner:
+            other_owners = db.execute(
+                """
+                SELECT COUNT(*) FROM users
+                WHERE role IN ('owner', 'super_admin') AND is_active = 1 AND id != ?
+                """,
                 (user_id,),
             ).fetchone()[0]
-            if other_supers == 0:
+            if other_owners == 0:
                 return (
-                    jsonify({"error": "Cannot deactivate or demote the last active super admin"}),
+                    jsonify({"error": "Cannot deactivate or demote the last active owner"}),
                     400,
                 )
 
@@ -178,16 +194,24 @@ def update_user(user_id: int):
             unlock_res = unlock_user_account(db, existing["username"], in_transaction=True)
             unlocked = bool(unlock_res["clearedUserBucket"] or unlock_res["clearedIpBucket"])
 
-        bump_sess = password_reset or (role != existing["role"]) or (is_active != existing["is_active"])
+        bump_sess = (
+            password_reset
+            or (role != existing["role"])
+            or (is_active != existing["is_active"])
+            or (
+                int(is_billing_contact)
+                != int(existing["is_billing_contact"] if "is_billing_contact" in existing.keys() else 0)
+            )
+        )
         session_version = (existing["session_version"] if "session_version" in existing.keys() else 1) + (1 if bump_sess else 0)
 
         db.execute(
             """
             UPDATE users
-            SET display_name = ?, email = ?, role = ?, is_active = ?, must_change_password = ?, password_hash = ?, session_version = ?
+            SET display_name = ?, email = ?, role = ?, is_active = ?, must_change_password = ?, password_hash = ?, session_version = ?, is_billing_contact = ?
             WHERE id = ?
             """,
-            (display_name, email, role, is_active, must_change, password_hash, session_version, user_id),
+            (display_name, email, role, is_active, must_change, password_hash, session_version, is_billing_contact, user_id),
         )
         log_audit(
             db,
@@ -198,6 +222,7 @@ def update_user(user_id: int):
                 "username": existing["username"],
                 "email": email,
                 "role": role,
+                "isBillingContact": bool(is_billing_contact),
                 "isActive": bool(is_active),
                 "passwordReset": password_reset,
                 "mustChangePassword": bool(must_change),

@@ -15,6 +15,8 @@ let roomsMap = {};
 let scheduleList = [];
 let scheduleExceptions = [];
 let roomNotices = [];
+let displaySuspended = false;
+let displayNotice = '';
 let themesList = [];
 let fontPresets = [
   { id: 'clean', label: 'Clean Sans (Default)', stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
@@ -73,6 +75,16 @@ function headerLogoSrc(isLightSurface) {
 }
 
 // Bottom-left door display and the theme-settings preview of that footer.
+function isOwnerRole(role) {
+  return role === 'owner' || role === 'super_admin';
+}
+
+function roleLabel(role) {
+  if (isOwnerRole(role)) return 'Owner';
+  if (role === 'billing_contact') return 'Billing Contact';
+  return 'Admin';
+}
+
 function doorLogoSrc(isLightSurface) {
   const pair = orgLogoPair();
   if (!pair) return isLightSurface ? HALLBEACON_LOGO_ON_LIGHT : HALLBEACON_LOGO_ON_DARK;
@@ -317,6 +329,8 @@ function applyStatePayload(data, fromCache = false) {
   scheduleList = data.scheduleList || [];
   scheduleExceptions = data.scheduleExceptions || [];
   roomNotices = data.roomNotices || [];
+  displaySuspended = Boolean(data.displaySuspended);
+  displayNotice = data.displayNotice || '';
   themesList = data.themes || [];
   if (Array.isArray(data.fontPresets) && data.fontPresets.length) fontPresets = data.fontPresets;
   if (Array.isArray(data.graphicSlots) && data.graphicSlots.length) graphicSlots = data.graphicSlots;
@@ -1142,6 +1156,17 @@ function renderDisplay() {
   const ipadFrame = document.getElementById('ipadFrame');
   const unknownCard = document.getElementById('unknownRoomCard');
 
+  if (displaySuspended) {
+    applyDisplayTheme(null);
+    ipadFrame.classList.add('hidden');
+    unknownCard.classList.remove('hidden');
+    document.getElementById('unknownRoomHeading').textContent = 'Display paused';
+    document.getElementById('unknownRoomMessage').textContent =
+      displayNotice || 'This organization\'s hallway displays are temporarily paused.';
+    updateThemeColorMeta();
+    return;
+  }
+
   if (isUrlKiosk && requestedUrlRoom && roomsList.length && !roomsMap[requestedUrlRoom]) {
     applyDisplayTheme(null);
     ipadFrame.classList.add('hidden');
@@ -1957,7 +1982,7 @@ function openRecoveryLinkModal(userId) {
   document.getElementById('recoveryError').classList.add('hidden');
   document.getElementById('recoveryResultBox').classList.add('hidden');
   document.getElementById('recoveryUserSummary').textContent =
-    `${u.displayName} (@${u.username}) · ${u.role === 'super_admin' ? 'Super Admin' : 'Admin'}`;
+    `${u.displayName} (@${u.username}) · ${roleLabel(u.role)}`;
   document.getElementById('recoveryTtlText').textContent = String(resetTtlMinutes || 60);
 
   const lockNotice = document.getElementById('recoveryLockoutNotice');
@@ -2422,7 +2447,7 @@ function renderAdminPanel() {
 
 async function fetchAdminUsers() {
   const section = document.getElementById('adminUsersSection');
-  if (!currentUser || currentUser.role !== 'super_admin') {
+  if (!currentUser || !isOwnerRole(currentUser.role)) {
     section.classList.add('hidden');
     return;
   }
@@ -2523,7 +2548,7 @@ function renderUsersTable(users) {
 
     const tr = el('tr', { className: u.isLockedOut ? 'bg-amber-950/20 hover:bg-amber-950/30' : 'hover:bg-slate-800/40' }, [
       el('td', { className: 'px-4 py-3' }, userMetaNodes),
-      el('td', { className: 'px-4 py-3 text-xs uppercase tracking-wide text-indigo-300 font-semibold', text: u.role === 'super_admin' ? 'Super Admin' : 'Admin' }),
+      el('td', { className: 'px-4 py-3 text-xs uppercase tracking-wide text-indigo-300 font-semibold', text: roleLabel(u.role) }),
       el('td', { className: 'px-4 py-3' }, [
         el('div', { className: 'flex flex-wrap items-center gap-1.5' }, statusBadges)
       ]),

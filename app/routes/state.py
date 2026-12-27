@@ -1,5 +1,13 @@
 from flask import Blueprint, current_app, jsonify, make_response, request
 
+from app.billing import (
+    DISPLAYS_SUSPENDED_MESSAGE,
+    RoomLimitExceeded,
+    enforce_room_cap,
+    evaluate_billing_access,
+    get_request_room_limits,
+    get_request_tenant,
+)
 from app.db import bump_state_version, get_db, get_state_version, utc_now_iso, write_transaction
 from app.routes.auth import require_admin
 from app.services.audit import log_audit
@@ -38,7 +46,8 @@ def get_state():
     db = get_db()
     state_version = get_state_version(db)
     build_id = current_app.config["BUILD_ID"]
-    etag = f"v{state_version}-{build_id}"
+    access = evaluate_billing_access(get_request_tenant())
+    etag = f"v{state_version}-{build_id}-{'live' if access['displaysLive'] else 'suspended'}"
 
     if request.if_none_match and request.if_none_match.contains(etag):
         resp = make_response("", 304)
@@ -51,6 +60,9 @@ def get_state():
         build_id=build_id,
         default_tz=current_app.config["CHURCH_TIMEZONE"],
     )
+    payload["displaySuspended"] = not access["displaysLive"]
+    if not access["displaysLive"]:
+        payload["displayNotice"] = DISPLAYS_SUSPENDED_MESSAGE
     resp = jsonify(payload)
     resp.set_etag(etag)
     resp.headers["Cache-Control"] = "no-cache"
@@ -162,6 +174,12 @@ def replace_schedule():
                 "cancelled": 1 if item.get("cancelled") else 0,
             }
         )
+
+    limits = get_request_room_limits()
+    try:
+        enforce_room_cap(len(validated_rooms), limits.get("maxRooms"), limits.get("planTier"))
+    except RoomLimitExceeded as exc:
+        return jsonify(exc.as_dict()), 409
 
     now = utc_now_iso()
     with write_transaction(db):

@@ -56,7 +56,7 @@ def test_schema_v9_migration_is_idempotent_and_preserves_existing_rows(tmp_path)
     conn = connect(db_path)
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert version == SCHEMA_VERSION == 9
+        assert version == SCHEMA_VERSION == 10
         tables = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -84,7 +84,7 @@ def test_boot_migrates_existing_tenant_databases(tmp_path):
     )
     reg_conn = connect(app.config["DB_PATH"])
     try:
-        create_tenant(reg_conn, tmp_path, slug="lbc", name="Lake Campus", app_config=app.config)
+        create_tenant(reg_conn, tmp_path, slug="lbc", name="Lake Campus", app_config=app.config, allow_reserved=True)
     finally:
         reg_conn.close()
 
@@ -114,7 +114,7 @@ def test_boot_migrates_existing_tenant_databases(tmp_path):
     )
     conn = connect(tenant_db)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         tables = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -366,7 +366,7 @@ def test_multi_tenant_isolation_for_exceptions_and_notices(tmp_path):
     )
     reg_conn = connect(app.config["DB_PATH"])
     try:
-        create_tenant(reg_conn, tmp_path, slug="lbc", name="Lake Campus", app_config=app.config)
+        create_tenant(reg_conn, tmp_path, slug="lbc", name="Lake Campus", app_config=app.config, allow_reserved=True)
         create_tenant(reg_conn, tmp_path, slug="grace", name="Grace Fellowship", app_config=app.config)
     finally:
         reg_conn.close()

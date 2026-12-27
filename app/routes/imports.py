@@ -2,6 +2,7 @@ from io import BytesIO
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 
+from app.billing import RoomLimitExceeded, get_request_room_limits
 from app.db import get_db
 from app.routes.auth import require_admin
 from app.security import get_client_ip
@@ -83,6 +84,7 @@ def commit_import():
     preserve_admin_classes = bool(body.get("preserveAdminClasses", True))
 
     db = get_db()
+    limits = get_request_room_limits()
     try:
         result = commit_staged_import(
             db,
@@ -93,11 +95,15 @@ def commit_import():
             preserve_room_notices=preserve_notices,
             preserve_room_overrides=preserve_overrides,
             preserve_admin_classes=preserve_admin_classes,
+            max_rooms=limits.get("maxRooms"),
+            plan_tier=limits.get("planTier"),
         )
     except LookupError as exc:
         return jsonify({"error": str(exc)}), 404
     except PermissionError as exc:
         return jsonify({"error": str(exc)}), 403
+    except RoomLimitExceeded as exc:
+        return jsonify(exc.as_dict()), 409
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -121,15 +127,20 @@ def import_history():
 @require_admin
 def import_rollback(snapshot_id: int):
     db = get_db()
+    limits = get_request_room_limits()
     try:
         result = rollback_to_snapshot(
             db,
             snapshot_id=snapshot_id,
             user_id=g.current_user["id"],
             actor_ip=get_client_ip(),
+            max_rooms=limits.get("maxRooms"),
+            plan_tier=limits.get("planTier"),
         )
     except LookupError as exc:
         return jsonify({"error": str(exc)}), 404
+    except RoomLimitExceeded as exc:
+        return jsonify(exc.as_dict()), 409
 
     state = build_state_payload(
         db,

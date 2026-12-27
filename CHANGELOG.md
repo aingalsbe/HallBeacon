@@ -5,6 +5,26 @@ Every tagged release includes a link to its corresponding GitHub Release page.
 
 ---
 
+## [Unreleased] — Phase 1 security hardening, owner/billing RBAC, and tenant plan room caps
+
+### Overview
+Prepares HallBeacon for App Store review and later commercial billing without integrating Stripe yet. This change hardens tenant sessions and container data permissions, write-protects the public `demo` organization, reserves system slugs, migrates `super_admin` accounts to `owner`, adds an optional Billing Contact, and stores plan/room-cap fields on the tenant registry. Room-cap checks run on every room-mutation path. A 30-day grace evaluator is in place for Phase 2. This entry is unreleased: it is not a tagged `vX.Y.Z` release, and `BUILD_ID` is unchanged.
+
+### Highlights
+- **Password-reset tenant session:** Completing a recovery link now stores `tenant_slug` on the session so `/api/t/<org>/...` requests stay signed in.
+- **Least-privilege data permissions:** `docker_entrypoint.py` owns `/app/data` as `appuser` with directory mode `0750` and file mode `0640`. Host-side root SQLite backups can still read those files.
+- **Demo write protection:** `/d/demo/<room>`, `/a/demo`, and `/api/t/demo/state` stay available. Persistent admin mutations on `billing_status = 'demo'` return `403` with `The public demo organization is read-only.` CLI and direct database setup still work.
+- **Reserved slugs:** New tenant creation rejects `demo`, `lbc`, `billing`, `stripe`, `signup`, `login`, `logout`, `pricing`, `support`, `www`, `app`, `status`, `webhook`, `webhooks`, `account`, `accounts`, `org`, and `orgs`. Existing `demo` and `lbc` tenants still resolve on `/a/`, `/d/`, and `/api/t/` routes.
+- **Owner and Billing Contact roles:** Existing `super_admin` users migrate to `owner`. Owners manage users and billing and can designate a Billing Contact. Admins manage rooms, schedules, notices, and devices. `GET /api/t/<org>/billing` is limited to owners and billing contacts.
+- **Registry plan schema:** Idempotent `tenants` columns cover `plan_tier`, `max_rooms`, `billing_status`, `billing_method`, `po_number`, `billing_email`, trial/grace/period timestamps, and Stripe customer/subscription IDs. `lbc` migrates to `comped`; `demo` migrates to `demo`. The CLI can view and update plan, cap, status, method, and PO number.
+- **Room caps and downgrade gate:** Non-null `max_rooms` is enforced on room create, Excel replace/merge import, snapshot rollback, schedule replace, and CLI `--import-db`. Over-cap operations return `ROOM_LIMIT_EXCEEDED` without partial writes. `can_change_plan` requires an org to trim rooms before a downgrade.
+- **Grace-period foundation:** Days 1–14 warn and keep writes/displays live; days 15–30 make admin read-only while displays stay live; day 30+ suspends displays. `comped`, `demo`, and ACH processing tenants are exempt.
+
+### Upgrade Notes
+- Deploying this change migrates `hallbeacon.db` and every `data/tenants/*.db` file automatically. Existing rooms, classes, themes, and accounts are preserved. `super_admin` rows become `owner`.
+
+---
+
 ## [Unreleased] — Date-specific schedule exceptions and auto-expiring room notices
 
 ### Overview

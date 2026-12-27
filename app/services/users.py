@@ -9,13 +9,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from app.config import WEAK_PASSWORDS
 from app.db import utc_now_iso, write_transaction
+from app.rbac import VALID_ROLES, canonical_role, user_is_billing_contact
 
 
 logger = logging.getLogger(__name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,39}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-VALID_ROLES = ("super_admin", "admin")
 
 # Precomputed hash used for constant-time verification when a username is not found
 DUMMY_PASSWORD_HASH = generate_password_hash("dummy-nonexistent-user-secret-padding")
@@ -119,7 +119,8 @@ def serialize_user(row: sqlite3.Row, lockout_info: dict | None = None) -> dict:
         "username": row["username"],
         "displayName": row["display_name"],
         "email": row["email"] if "email" in keys else "",
-        "role": row["role"],
+        "role": canonical_role(row["role"]),
+        "isBillingContact": user_is_billing_contact(row) or canonical_role(row["role"]) == "owner",
         "isActive": bool(row["is_active"]),
         "mustChangePassword": bool(row["must_change_password"]),
         "isLockedOut": bool(info.get("isLockedOut", False)),
@@ -181,7 +182,7 @@ def bootstrap_initial_admin(conn: sqlite3.Connection, config: dict):
             """
             INSERT INTO users
                 (username, display_name, email, password_hash, role, is_active, must_change_password, session_version, created_at)
-            VALUES (?, ?, ?, ?, 'super_admin', 1, 0, 1, ?)
+            VALUES (?, ?, ?, ?, 'owner', 1, 0, 1, ?)
             """,
             (username, display_name, initial_email, final_hash, utc_now_iso()),
         )

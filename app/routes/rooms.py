@@ -2,6 +2,7 @@ import sqlite3
 
 from flask import Blueprint, jsonify, request
 
+from app.billing import RoomLimitExceeded, count_rooms, enforce_room_cap, get_request_room_limits
 from app.db import bump_state_version, get_db, utc_now_iso, write_transaction
 from app.routes.auth import require_admin
 from app.services.audit import log_audit
@@ -53,8 +54,10 @@ def create_room():
         override_ag = None
 
     now = utc_now_iso()
+    limits = get_request_room_limits()
     try:
         with write_transaction(db):
+            enforce_room_cap(count_rooms(db) + 1, limits.get("maxRooms"), limits.get("planTier"))
             db.execute(
                 """
                 INSERT INTO rooms
@@ -66,6 +69,8 @@ def create_room():
             state_version = bump_state_version(db)
             log_audit(db, action="room_created", target_type="room", target_id=room_id, details={"name": name})
             row = db.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    except RoomLimitExceeded as exc:
+        return jsonify(exc.as_dict()), 409
     except sqlite3.IntegrityError:
         return jsonify({"error": f"Room '{room_id}' already exists"}), 409
 
