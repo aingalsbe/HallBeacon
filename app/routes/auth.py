@@ -138,6 +138,13 @@ def require_billing_access(view_fn):
     return wrapped
 
 
+def reject_demo_password_mutation():
+    """Shared demo logins must keep a stable password for App Review."""
+    if is_demo_tenant(get_request_tenant()):
+        return jsonify({"error": DEMO_READ_ONLY_MESSAGE, "code": "DEMO_READ_ONLY"}), 403
+    return None
+
+
 @auth_bp.route("/api/auth", methods=["GET"])
 def auth_status():
     user = load_session_user()
@@ -274,6 +281,10 @@ def logout():
 @auth_bp.route("/api/auth/change-password", methods=["POST"])
 @require_authenticated
 def change_own_password():
+    blocked = reject_demo_password_mutation()
+    if blocked:
+        return blocked
+
     body = request.get_json(silent=True) or {}
     current_pwd = str(body.get("currentPassword") or "")
     new_pwd = str(body.get("newPassword") or "")
@@ -344,6 +355,10 @@ def validate_reset_token(token: str):
 
 @auth_bp.route("/api/auth/complete-reset", methods=["POST"])
 def complete_password_reset():
+    blocked = reject_demo_password_mutation()
+    if blocked:
+        return blocked
+
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         return jsonify({"error": "Invalid JSON body"}), 400

@@ -156,6 +156,76 @@ def test_demo_tenant_is_read_only_but_views_still_work(tmp_path):
         conn.close()
 
 
+def _demo_auth_snapshot(db_path):
+    conn = connect(db_path)
+    try:
+        user = conn.execute(
+            "SELECT password_hash, session_version, must_change_password FROM users WHERE username = 'admin'"
+        ).fetchone()
+        token = conn.execute(
+            "SELECT token_hash, used_at FROM password_reset_tokens ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        audits = [
+            row["action"]
+            for row in conn.execute(
+                "SELECT action FROM audit_log WHERE action IN ('password_changed', 'password_reset_completed')"
+            ).fetchall()
+        ]
+        return {
+            "password_hash": user["password_hash"],
+            "session_version": user["session_version"],
+            "must_change_password": user["must_change_password"],
+            "token_hash": token["token_hash"] if token else None,
+            "token_used_at": token["used_at"] if token else None,
+            "password_audits": audits,
+        }
+    finally:
+        conn.close()
+
+
+def test_demo_password_change_and_reset_are_blocked(tmp_path):
+    app = _app(tmp_path)
+    _seed(app, tmp_path, slug="demo", allow_reserved=True)
+    demo_db = tmp_path / "tenants" / "demo.db"
+
+    conn = connect(demo_db)
+    try:
+        user = conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()
+        raw_token, _expires = create_password_reset_token(
+            conn, user_id=user["id"], created_by_user_id=user["id"]
+        )
+    finally:
+        conn.close()
+
+    before = _demo_auth_snapshot(demo_db)
+    client = app.test_client()
+    headers = _login(client, "demo")
+
+    change = client.post(
+        "/api/t/demo/auth/change-password",
+        json={"currentPassword": PASSWORD, "newPassword": "HackedDemoPassword2027!"},
+        headers=headers,
+    )
+    assert change.status_code == 403
+    assert change.get_json()["code"] == "DEMO_READ_ONLY"
+    assert change.get_json()["error"] == "The public demo organization is read-only."
+
+    reset = client.post(
+        "/api/t/demo/auth/complete-reset",
+        json={"token": raw_token, "newPassword": "HackedDemoPassword2027!"},
+    )
+    assert reset.status_code == 403
+    assert reset.get_json()["code"] == "DEMO_READ_ONLY"
+    assert reset.get_json()["error"] == "The public demo organization is read-only."
+
+    after = _demo_auth_snapshot(demo_db)
+    assert after == before
+
+    # Shared demo password still works for App Review.
+    relogin = client.post("/api/t/demo/login", json={"username": "admin", "password": PASSWORD})
+    assert relogin.status_code == 200
+
+
 def test_reserved_slugs_block_creation_but_existing_demo_and_lbc_resolve(tmp_path):
     app = _app(tmp_path)
     conn = connect(app.config["DB_PATH"])
